@@ -1,4 +1,4 @@
-# YT Watcher
+# YouTube Watcher
 
 A native Mac workspace that turns YouTube videos into summaries, beginner lessons, podcast notes, trading frameworks, and practical playbooks. Mix output styles, combine four editable prompts, and keep your results in a personal library.
 
