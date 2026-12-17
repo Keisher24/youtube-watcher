@@ -1,1 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><rect width="128" height="128" rx="30" fill="#f16d50"/><path d="M50 35 91 64 50 93Z" fill="#fff"/><path d="M33 35v58" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".5"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>YT Watcher</title>
+  <defs>
+    <linearGradient id="coral" x1="0" y1="0" x2="0.35" y2="1">
+      <stop stop-color="#ff8057"/>
+      <stop offset="0.55" stop-color="#ef492b"/>
+      <stop offset="1" stop-color="#c52f1b"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#coral)"/>
+  <g fill="#fff">
+    <rect x="12" y="55" width="7" height="18" rx="3.5"/>
+    <rect x="24" y="44" width="8" height="40" rx="4"/>
+    <rect x="96" y="44" width="8" height="40" rx="4"/>
+    <rect x="109" y="55" width="7" height="18" rx="3.5"/>
+    <path fill-rule="evenodd" d="M37 57C37 40 51 30 64 30S91 40 91 57V71C91 88 77 98 64 98S37 88 37 71Z
+      M55 50Q55 46 59 48L81 61Q86 64 81 67L59 80Q55 82 55 78Z"/>
+  </g>
+</svg>

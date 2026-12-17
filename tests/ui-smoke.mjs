@@ -53,6 +53,16 @@ try {
   }
   await page.goto(url);
   await page.waitForSelector('#createForm');
+  const favicon = await page.locator('link[rel=icon]').getAttribute('href');
+  assert.equal(favicon, '/icon.svg');
+  const brand = page.locator('.brand-mark');
+  assert.ok(await brand.isVisible());
+  assert.ok(await brand.evaluate(async (element, href) => {
+    const image = new Image();
+    image.src = href;
+    await image.decode();
+    return image.naturalWidth > 0 && getComputedStyle(element).backgroundImage.includes(image.src);
+  }, favicon));
   for (const theme of ['light', 'dark', 'beige']) {
     await click('button[data-theme=' + theme + ']');
     await shot(theme + '-desktop', 1440, 900);
