@@ -129,6 +129,29 @@ function engineOf(r) {
   const effort = r.effort && (r.effort === 'high' ? 'High' : 'Medium');
   return [LABEL[r.analysis], model, effort].filter(Boolean).join(' · ');
 }
+// One line of stage timings for a finished run, to see where the time went.
+function seconds(ms) { return ms >= 60000 ? `${Math.floor(ms / 60000)}m ${Math.round(ms % 60000 / 1000)}s` : `${(ms / 1000).toFixed(1)}s`; }
+function sizeOf(bytes) { return bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round(bytes / 1e3)} KB`; }
+function countOf(n) { return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n); }
+function timingsOf(r) {
+  const t = r.timings;
+  if (!t || PENDING.includes(r.status)) return '';
+  const parts = [
+    t.evidenceReused ? 'Evidence: reused' : typeof t.evidenceMs === 'number' && `Transcript + frames: ${seconds(t.evidenceMs)}`,
+    typeof t.prepareMs === 'number' && `Prepare: ${seconds(t.prepareMs)}`,
+    typeof t.startupMs === 'number' && `CLI startup: ${seconds(t.startupMs)}`,
+    typeof t.apiMs === 'number' && `Model: ${seconds(t.apiMs)}`,
+    typeof t.cliMs === 'number' && `${LABEL[t.provider] || 'AI'} total: ${seconds(t.cliMs)}`
+  ].filter(Boolean);
+  if (!parts.length) return '';
+  const details = [
+    typeof t.frames === 'number' && `${t.frames} frames${t.imageBytes ? ` (${sizeOf(t.imageBytes)})` : ''}`,
+    typeof t.payloadBytes === 'number' && `${sizeOf(t.payloadBytes)} sent`,
+    typeof t.inputTokens === 'number' && `${countOf(t.inputTokens)} tokens in${t.cachedTokens ? ` (${countOf(t.cachedTokens)} cached)` : ''}`,
+    typeof t.outputTokens === 'number' && `${countOf(t.outputTokens)} out`
+  ].filter(Boolean);
+  return `<details class="timings"><summary>Timing · ${esc(parts.join(' · '))}</summary>${details.length ? `<p>${esc(details.join(' · '))}</p>` : ''}</details>`;
+}
 function statusPill(r) {
   if (PENDING.includes(r.status)) return '<span class="pill warn"><span class="status-dot warn"></span>Working</span>';
   if (r.status === 'failed') return '<span class="pill bad">Failed</span>';
@@ -414,6 +437,7 @@ function renderResult() {
   <div class="stack">
     ${pending ? `<div class="progress"><div class="spinner" aria-hidden="true"></div><div><strong id="progressStage">${esc(r.stage)}</strong><p>Long videos and local transcription can take several minutes. You can keep using the app.</p></div></div>` : ''}
     ${r.error ? `<div class="error-box">${esc(r.error)}</div>` : ''}
+    ${timingsOf(r)}
     ${r.note ? `<div class="notice"><span>Saved to Obsidian: <strong>${esc(r.note.path)}</strong></span><button class="link" id="openNote">Open in Obsidian ↗</button></div>` : ''}
     ${r.noteError ? `<div class="error-box">Couldn’t save to Obsidian: ${esc(r.noteError)}</div>` : ''}
     ${!pending && r.engine === 'local' && !PROVIDERS.includes(r.analysis) ? '<div class="notice">Only the transcript and frames were saved. Choose Codex or Claude and press Rerun to get notes.</div>' : ''}
