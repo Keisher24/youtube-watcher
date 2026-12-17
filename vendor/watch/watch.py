@@ -216,7 +216,9 @@ def main(*, media_sources=(), video_id=None) -> int:
         video_path = reused_media["video_path"]
     elif need_media:
         try:
-            print("[watch] downloading media…" if url_source else "[watch] using local file…", file=sys.stderr)
+            duration = (dl.get("info") or {}).get("duration")
+            length = f" · {format_time(duration)} source" if isinstance(duration, (int, float)) and math.isfinite(duration) and duration > 0 else ""
+            print(f"[watch] Downloading media{length}…" if url_source else "[watch] Using local file…", file=sys.stderr)
             media = download(args.source, work / "download", audio_only=audio_only,
                              **({"context": dl, **auth} if url_source else {}))
             dl.update(media)
@@ -259,6 +261,8 @@ def main(*, media_sources=(), video_id=None) -> int:
     cue_meta = {}
     detail_budget = max_frames
     if video_path and meta.get("has_video", bool(meta.get("width"))):
+        if detail != "transcript" or cue_timestamps:
+            print("[watch] Extracting frames from the selected range…", file=sys.stderr)
         try:
             if cue_timestamps:
                 cue_frames, cue_meta = extract_at_timestamps(
@@ -285,6 +289,7 @@ def main(*, media_sources=(), video_id=None) -> int:
         backend, api_key = ("whisperx", None) if backend_choice == "whisperx" else load_api_key(None if backend_choice == "auto" else backend_choice)
         if backend:
             try:
+                print("[watch] Transcribing audio…", file=sys.stderr)
                 all_segments, used_backend = transcribe_video(video_path, work / "audio.mp3", backend=backend, api_key=api_key)
                 gaps = getattr(all_segments, "gaps", [])
                 track_available = True

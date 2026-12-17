@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import math
 import re
+import subprocess
 import shutil
 import sys
 import tempfile
@@ -72,6 +74,61 @@ def _run(cmd: list[str]):
     if result.returncode != 0:
         raise SystemExit(f'yt-dlp failed (exit {result.returncode}): {network_diagnostic(result.stderr)}')
     return result
+
+
+_PROGRESS_PREFIX = 'watch-download-progress:'
+_PROGRESS_FIELDS = ('info.duration', 'info.vcodec', 'info.acodec', 'progress.downloaded_bytes',
+                    'progress.total_bytes', 'progress.total_bytes_estimate', 'progress.eta')
+
+
+def _progress_message(line: str) -> str | None:
+    if not line.startswith(_PROGRESS_PREFIX):
+        return None
+    fields = line.removeprefix(_PROGRESS_PREFIX).strip().split('\t')
+    if len(fields) != len(_PROGRESS_FIELDS):
+        return None
+
+    def number(raw):
+        try:
+            value = float(raw)
+            return value if math.isfinite(value) and value >= 0 else None
+        except ValueError:
+            return None
+
+    duration, video, audio, received, total, estimated_total, eta = fields
+    duration, received, eta = number(duration), number(received), number(eta)
+    total = number(total) or number(estimated_total)
+    stream = 'video' if audio == '"none"' else 'audio' if video == '"none"' else 'media'
+    parts = [f'Downloading {stream}']
+    if duration:
+        hours, seconds = divmod(int(duration), 3600)
+        minutes, seconds = divmod(seconds, 60)
+        parts.append(f'{hours}:{minutes:02}:{seconds:02} source')
+    if received is not None and total:
+        parts.append(f'{min(100, math.floor(received * 100 / total))}% of {stream} stream')
+    if eta is not None and eta > 0:
+        parts.append(f'~{math.ceil(eta / 60)} min left for this stream' if eta >= 60 else '<1 min left for this stream')
+    return ' · '.join(parts)
+
+
+def _run_media_download(cmd: list[str]) -> None:
+    template = _PROGRESS_PREFIX + '\t'.join(f'%({field})j' for field in _PROGRESS_FIELDS)
+    cmd = [cmd[0], '--progress', '--newline', '--progress-delta', '2',
+           '--progress-template', 'download:' + template, *cmd[1:]]
+    with tempfile.TemporaryFile() as stderr:
+        try:
+            process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=stderr,
+                                       encoding='utf-8', errors='replace')
+        except OSError as exc:
+            raise SystemExit(f'Cannot run yt-dlp ({type(exc).__name__}). Check that it is installed and permitted.') from None
+        with process:
+            for line in process.stdout:
+                message = _progress_message(line)
+                if message:
+                    print(f'[watch] {message}', file=sys.stderr, flush=True)
+        if process.returncode:
+            stderr.seek(max(0, stderr.tell() - 6000))
+            raise SystemExit(f'yt-dlp failed (exit {process.returncode}): {network_diagnostic(stderr.read())}')
 
 
 def _new_run(out_dir: Path) -> Path:
@@ -233,7 +290,7 @@ def download_url(url: str, out_dir: Path, audio_only: bool = False, *, context=N
         cmd += ['--load-info-json', context['info_path']]
     else:
         cmd += ['--', url]
-    _run(cmd)
+    _run_media_download(cmd)
     video = _finished_media(run)
     info = context.get('info') if context.get('info_path') else _summary(_read_metadata(run / 'video.info.json'), url)
     return {**context, 'video_path': str(video), 'subtitle_path': context.get('subtitle_path'),
