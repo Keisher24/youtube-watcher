@@ -1,3 +1,4 @@
+import {SHORT_FORM_MODE} from './short-form.mjs';
 import {prepareNoteImages} from './note-images.mjs';
 import http from 'node:http';
 import fs from 'node:fs/promises';
@@ -12,6 +13,7 @@ import {findExecutable,runtimeEnv,redact,runChild} from './runtime.mjs';
 import {MODES,PROMPTS,validateRun,buildPrompt,extractSkill,noteName,reportMetadata,linkTimestamps} from './domain.mjs';
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const MAX_BODY=80000;
+const modeName=id=>MODES.find(m=>m.id===id)?.name||(id===SHORT_FORM_MODE.id?SHORT_FORM_MODE.name:id);
 const PLACEHOLDER_TITLE=/^Video [\w-]{11}$/;
 // Ask YouTube for the public title and channel. Local runs later confirm both from yt-dlp metadata.
 async function youtubeMetadata(url){
@@ -46,13 +48,13 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
   function atomic(name,value) {writeChain=writeChain.catch(()=>{}).then(async()=>{const tmp=path.join(dataDir,name+'.tmp');await fs.writeFile(tmp,JSON.stringify(value,null,2),{mode:0o600});await fs.rename(tmp,path.join(dataDir,name));});return writeChain;}
   const persist=()=>atomic('runs.json',[...jobs.values()]);
   async function fillTitle(job){
-    if(job.title||!findTitle)return;
+    if(job.kind==='short-form'||job.title||!findTitle)return;
     try{const meta=await findTitle(job.url);if(meta?.title&&!job.title){job.title=meta.title;job.channel=job.channel||meta.channel;for(const other of jobs.values())if((other.evidenceId||other.id)===(job.evidenceId||job.id)&&!other.title){other.title=job.title;other.channel=job.channel;}await persist();}}catch{}
   }
   for(const job of jobs.values())if(!job.title)void fillTitle(job);
   function noteText(job){
     const yaml=value=>JSON.stringify(String(value??''));
-    const modes=job.modes.map(id=>MODES.find(m=>m.id===id)?.name||id);
+    const modes=job.modes.map(modeName);
     return `---\ntitle: ${yaml(job.title||job.videoId)}\nsource: ${job.url}\n${job.channel?`channel: ${yaml(job.channel)}\n`:''}created: ${job.createdAt.slice(0,10)}\nmodes: [${modes.map(yaml).join(', ')}]\n${job.goal?`goal: ${yaml(job.goal)}\n`:''}tags: [yt-watcher]\n---\n\n${linkTimestamps(job.content,job.url)}\n`;
   }
   // Write a new note inside its own folder named after the video, with the frames beside it:
@@ -311,7 +313,7 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
           }
           if(req.method==='DELETE'&&!match[2]){if(['queued','running'].includes(job.status))return json(409,{error:'Cancel this run before deleting it.'});jobs.delete(job.id);await persist();const evidenceId=job.evidenceId||job.id;if(![...jobs.values()].some(j=>(j.evidenceId||j.id)===evidenceId))await fs.rm(path.join(dataDir,'evidence',evidenceId),{recursive:true,force:true});return json(200,{deleted:true});}
           if(req.method==='GET'&&match[2]==='export'){
-            const text=`# ${job.title||`YouTube video ${job.videoId}`}\n\nSource: ${job.url}${job.channel?`\nChannel: ${job.channel}`:''}\nCreated: ${job.createdAt.slice(0,10)}\n\n${job.prompts?.length ? buildPrompt(job) + '\n\n' : ''}Outputs: ${job.modes.map(id=>MODES.find(m=>m.id===id)?.name||id).join(', ')}${job.goal?`\nGoal: ${job.goal}`:''}\n\n${job.engine==='local'&&!['codex','claude'].includes(job.analysis)?'Local evidence only. No AI model has processed this video yet.\n\n':''}${linkTimestamps(job.content||job.report||job.error||'No output yet.',job.url)}\n`;
+            const text=`# ${job.title||`${job.kind==='short-form'?'Short-form video':'YouTube video'} ${job.videoId}`}\n\nSource: ${job.url}${job.channel?`\nChannel: ${job.channel}`:''}\nCreated: ${job.createdAt.slice(0,10)}\n\n${job.prompts?.length ? buildPrompt(job) + '\n\n' : ''}Outputs: ${job.modes.map(modeName).join(', ')}${job.goal?`\nGoal: ${job.goal}`:''}\n\n${job.engine==='local'&&!['codex','claude'].includes(job.analysis)?'Local evidence only. No AI model has processed this video yet.\n\n':''}${linkTimestamps(job.content||job.report||job.error||'No output yet.',job.url)}\n`;
             res.writeHead(200,{'Content-Type':'text/markdown; charset=utf-8','Content-Disposition':`attachment; filename="${noteName(job.title||job.videoId).replace(/[^\x20-\x7e]/g,'_')}.md"`});return res.end(text);
           }
           if(req.method==='GET'&&match[2]==='frame'){

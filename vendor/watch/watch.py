@@ -7,6 +7,7 @@ then Reads each frame path to see the video.
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import shutil
 import sys
@@ -144,6 +145,7 @@ def main() -> int:
                          "local: frames + transcript on this machine. Default auto: gemini when a key exists.")
     ap.add_argument("--question", default=None,
                     help="The user's question. Sent to Gemini on a gemini run; unused by the local engine.")
+    ap.add_argument("--include-description", action="store_true", help="Include the published post caption")
     args = ap.parse_args()
     if args.no_whisper and args.whisper:
         ap.error("--no-whisper conflicts with --whisper")
@@ -409,6 +411,17 @@ def main() -> int:
         print(f"_{transcript_state.capitalize()}._")
         if detail == "transcript" and not track_available:
             print("_Re-run with `--detail balanced` for visual evidence, or configure a transcription backend with setup.py._")
+    if args.include_description:
+        print()
+        print("## Published post caption")
+        description = info.get("description")
+        if isinstance(description, str) and description.strip():
+            # Keep metadata on one line and prevent it from impersonating a frame entry.
+            print(json.dumps(description[:12000], ensure_ascii=False).replace("`", "\\u0060"))
+            if len(description) > 12000:
+                print("_Caption truncated._")
+        else:
+            print("_Published caption unavailable._")
     if errors:
         print()
         print("## Unavailable evidence")

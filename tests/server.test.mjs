@@ -13,3 +13,49 @@ test('cancellation aborts processing and next queued job can proceed',async t=>{
 test('failed and partial reports never become completed outputs',async t=>{const f=await fixture(t,async()=>({code:1,report:'## Unavailable evidence\nNetwork is unavailable.'}));const created=await f.request('/runs','POST',input);const result=await until(()=>f.request(`/runs/${created.body.id}`),v=>v.body.status==='failed');assert.match(result.body.error,/Network is unavailable/);assert.equal(result.body.content,undefined);});
 test('rejects credential-like settings and invalid prompt identities',async t=>{const f=await fixture(t,async()=>({code:0,report:'ok'}));assert.equal((await f.request('/settings','PUT',{prompts:[],defaultEngine:'local'})).status,400);});
 test('marks unfinished persisted jobs interrupted on restart',async t=>{const dataDir=await fs.mkdtemp(path.join(os.tmpdir(),'watcher-restart-'));await fs.writeFile(path.join(dataDir,'runs.json'),JSON.stringify([{...input,id:'123',status:'running'}]));const app=await createApp({dataDir});const res=await app.dispatch('/api/runs');assert.equal(res.body[0].status,'interrupted');await app.close();await fs.rm(dataDir,{recursive:true,force:true});});
+
+test('short-form runs use the fixed lesson and can rerun on the other provider', async t => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'watcher-short-form-'));
+  const synthesized = [];
+  let extractions = 0, titleLookups = 0;
+  const app = await createApp({
+    dataDir,
+    lookupTitle: async () => { titleLookups++; },
+    runProcess: async job => {
+      extractions++;
+      assert.equal(job.engine, 'local');
+      assert.deepEqual(job.modes, ['short-form']);
+      assert.deepEqual(job.prompts, []);
+      assert.equal(job.goal, '');
+      assert.equal(job.detail, 'balanced');
+      return {code: 0, report: '# watch: video report\n- **Title:** Example Reel\n\n## Published post caption\n"Example caption"'};
+    },
+    synthesize: async job => {
+      synthesized.push(job.analysis);
+      return '## Apply the method\nSee [00:10] in the clip.';
+    }
+  });
+  t.after(async () => {
+    await app.close();
+    await fs.rm(dataDir, {recursive: true, force: true});
+  });
+  const first = await app.dispatch('/api/runs', 'POST', {
+    kind: 'short-form', url: 'https://www.instagram.com/reel/abc_123/?igsh=tracking',
+    analysis: 'codex', engine: 'gemini', modes: ['summary'], goal: 'Ignored'
+  });
+  assert.equal(first.status, 201);
+  assert.equal(first.body.url, 'https://www.instagram.com/reel/abc_123/');
+  const route = `/api/runs/${first.body.id}`;
+  const done = await until(() => app.dispatch(route), r => r.body.status === 'completed');
+  assert.equal(done.body.title, 'Example Reel');
+  const rerun = await app.dispatch(route + '/regenerate', 'POST', {analysis: 'claude'});
+  assert.equal(rerun.status, 201);
+  assert.equal(rerun.body.kind, 'short-form');
+  await until(() => app.dispatch(`/api/runs/${rerun.body.id}`), r => r.body.status === 'completed');
+  assert.deepEqual(synthesized, ['codex', 'claude']);
+  assert.equal(extractions, 1);
+  assert.equal(titleLookups, 0);
+  const exported = await app.dispatch(route + '/export');
+  assert.match(exported.body, /Outputs: Short-form lesson/);
+  assert.match(exported.body, /\[00:10\] in the clip/);
+});
