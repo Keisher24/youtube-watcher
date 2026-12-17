@@ -39,7 +39,7 @@ def main():
     sys.argv = argv
     report = io.StringIO()
     with contextlib.redirect_stdout(report):
-        code = watch.main()
+        code = watch.main(media_sources=request.get('mediaSources', []), video_id=request.get('videoId'))
     print(json.dumps({'code': code, 'report': report.getvalue()}))
 
 if __name__ == '__main__':
