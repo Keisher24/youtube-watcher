@@ -165,8 +165,12 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
     const job=[...jobs.values()].find(j=>j.status==='queued');if(!job)return;
     const controller=new AbortController();let resolveDone;const done=new Promise(r=>{resolveDone=r;});active={id:job.id,controller,done,resolveDone};job.status='running';job.stage=job.evidenceId?'Reusing saved transcript and frames…':job.engine==='gemini'?'Watching with Gemini…':'Extracting local video evidence…';await persist();
     try{
+      // Stage timings for this run, so slow steps can be found. Kept with the job in history.
+      const runStarted=performance.now();
+      job.timings={evidenceReused:Boolean(job.evidenceId)};
       const result=job.evidenceId?{code:0,report:job.report}:await processRun(job,{signal:controller.signal,onLog:log=>{const lines=log.split('\n').filter(Boolean);if(lines.length){job.stage=lines.at(-1).replace(/^\[watch\]\s*/,'').slice(0,300);}}});
       if(controller.signal.aborted)return;
+      job.timings.evidenceMs=Math.round(performance.now()-runStarted);
       job.report=result.report||'';
       const meta=reportMetadata(job.report);if(meta.title){job.title=meta.title;job.channel=meta.channel||job.channel;}
       if(result.code!==0){job.status='failed';job.stage='The video engine could not finish.';job.error=job.report.split('## Unavailable evidence').at(-1).trim().slice(0,3000)||'No usable evidence was returned.';}
@@ -174,7 +178,10 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
         if(job.engine==='local')job.evidenceReady=Boolean(job.report);
         if(job.engine==='local'&&['codex','claude'].includes(job.analysis)){
           job.stage='Local extraction complete. Preparing your outputs with your selected provider…';await persist();
-          job.content=await synthesize(job,{dataDir,signal:controller.signal,onLog:log=>{job.stage=log;}});
+          job.content=await synthesize(job,{dataDir,signal:controller.signal,onLog:log=>{job.stage=log;},onTiming:timing=>{
+            Object.assign(job.timings,timing);
+            console.error(JSON.stringify({timings:{id:job.id,...job.timings}}));
+          }});
           if(controller.signal.aborted)return;
         }
         if (!job.content) {

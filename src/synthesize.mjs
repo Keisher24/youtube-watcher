@@ -50,10 +50,33 @@ export function codexFailure({code,stdout='',stderr=''}){
   const detail=redact(messages.join('\n')||stderr||'Check Codex sign-in, model access, usage limits, and network connection.').slice(-1500);
   return `Codex analysis failed (${code}). ${detail}`;
 }
+// Read model time and token counts from the CLI's JSON events, when the CLI reports them.
+export function usageFromEvents(stdout){
+  const usage={};
+  for(const line of String(stdout||'').split('\n')){
+    let event;try{event=JSON.parse(line);}catch{continue;}
+    const u=event.usage;
+    if(event.type==='result'&&typeof event.duration_api_ms==='number')usage.apiMs=event.duration_api_ms;
+    if((event.type==='result'||event.type==='turn.completed')&&u){
+      usage.inputTokens=(u.input_tokens||0)+(u.cache_read_input_tokens||0)+(u.cache_creation_input_tokens||0);
+      usage.cachedTokens=(u.cache_read_input_tokens||0)+(u.cached_input_tokens||0);
+      usage.outputTokens=u.output_tokens||0;
+    }
+  }
+  return usage;
+}
+const elapsed=start=>Math.round(performance.now()-start);
 export async function synthesize(job,options={}){
-  const {dataDir,signal,onLog,spawnProcess}=options;
+  const {dataDir,signal,onLog,spawnProcess,onTiming}=options;
   const provider=job.analysis||'codex';if(!['codex','claude'].includes(provider))throw Error('Choose Codex or Claude Code for AI analysis.');
+  const started=performance.now();
   const {frames,prompt}=await prepareSynthesis(job,{dataDir});
+  // Reported once the CLI finishes, whether it succeeded or not.
+  const timing={provider,model:job.model||'default',effort:job.effort||'default',frames:frames.length};
+  for(const frame of frames)timing.imageBytes=(timing.imageBytes||0)+(await fs.stat(frame.file)).size;
+  let cliStarted=0;
+  const onStdout=()=>{if(!timing.startupMs)timing.startupMs=elapsed(cliStarted);};
+  const finished=result=>{timing.cliMs=elapsed(cliStarted);Object.assign(timing,usageFromEvents(result?.stdout));timing.totalMs=elapsed(started);onTiming?.({...timing});};
   const executable=options.executable||await findExecutable(provider);
   // A controlled process substitute in tests need not have the real CLI installed.
   if(!executable&&!spawnProcess)throw Error(`${provider==='claude'?'Claude Code':'Codex'} is not installed. Open Settings for installation and sign-in instructions.`);
@@ -64,7 +87,12 @@ export async function synthesize(job,options={}){
       const args = claudeArgs();
       if (job.model) args.push('--model', job.model);
       if (job.effort) args.push('--effort', job.effort);
-      const result=await runChild(executable||'claude',args,{cwd:workspace,env:providerEnv(provider),input:await claudeMessage(prompt,frames),signal,spawnProcess,label:'Claude Code'});
+      const input=await claudeMessage(prompt,frames);
+      timing.prepareMs=elapsed(started);timing.payloadBytes=Buffer.byteLength(input);
+      cliStarted=performance.now();
+      let result;
+      try{result=await runChild(executable||'claude',args,{cwd:workspace,env:providerEnv(provider),input,signal,spawnProcess,onStdout,label:'Claude Code'});}
+      finally{finished(result);}
       try {
         if(result.code!==0 && !result.stdout) throw Error(result.stderr || `Claude Code exited with code ${result.code}.`);
         const content=parseClaudeResult(result.stdout);
@@ -82,7 +110,11 @@ export async function synthesize(job,options={}){
     if (job.effort) args.push('-c', `model_reasoning_effort="${job.effort}"`);
     args.push('-');
     onLog?.('Writing your selected outputs with Codex…');
-    const result=await runChild(executable||'codex',args,{cwd:workspace,env:providerEnv(provider),input:prompt,signal,spawnProcess,label:'Codex'});
+    timing.prepareMs=elapsed(started);timing.payloadBytes=Buffer.byteLength(prompt);
+    cliStarted=performance.now();
+    let result;
+    try{result=await runChild(executable||'codex',args,{cwd:workspace,env:providerEnv(provider),input:prompt,signal,spawnProcess,onStdout,label:'Codex'});}
+    finally{finished(result);}
     if(result.code!==0)throw Error(providerError(provider,codexFailure(result)));
     const content=await fs.readFile(answer,'utf8');if(!content.trim())throw Error('Codex returned no output. Your local evidence is preserved.');return content.trim();
   }finally{await fs.rm(workspace,{recursive:true,force:true});}
