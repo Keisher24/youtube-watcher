@@ -85,8 +85,7 @@ main { margin-left: var(--sidebar); flex: 1; min-width: 0; }
 #page { max-width: 1120px; margin: 0 auto; padding: 32px 40px 56px; outline: none; }
 
 .brand { font-size: 20px; letter-spacing: -.8px; display: flex; align-items: center; gap: 10px; padding: 0 8px 8px; font-weight: 600; text-decoration: none; }
-.brand-mark { width: 32px; height: 23px; border-radius: var(--small); background: var(--action); position: relative; }
-.brand-mark::after { content: ""; position: absolute; left: 13px; top: 7px; border-left: 8px solid var(--on-action); border-top: 4px solid transparent; border-bottom: 4px solid transparent; }
+.brand-mark { width: 32px; height: 32px; flex: none; background: url("/icon.svg") center / contain no-repeat; }
 .nav-item {
   display: flex; align-items: center; gap: 10px; width: 100%;
   padding: 10px 12px; border: 0; border-radius: var(--radius); background: none; text-align: left; color: var(--ink-2);
