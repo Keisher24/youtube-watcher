@@ -72,9 +72,19 @@ test('vault discovery, automatic save and manual save use only eligible folders 
   assert.ok(job.note, job.noteError || job.error);
   const manual = await app.dispatch(route + '/obsidian', 'POST', {folder: 'Marketing'});
   assert.equal(manual.status, 200);
+  const again = await app.dispatch(route + '/obsidian', 'POST', {folder: 'Marketing'});
+  assert.equal(again.status, 200);
+  assert.equal(path.basename(path.dirname(again.body.note.path)), path.basename(path.dirname(manual.body.note.path)) + ' (2)');
   assert.equal((await app.dispatch(route, 'DELETE')).status, 200);
-  for (const note of [job.note, manual.body.note]) {
+  for (const note of [job.note, manual.body.note, again.body.note]) {
     const file = path.join(vault, note.path);
+    // Each note lives in its own folder named after the video, with only its frames folder beside it.
+    const videoDir = path.dirname(file);
+    assert.equal(path.basename(file, '.md'), path.basename(videoDir));
+    const entries = (await fs.readdir(videoDir)).sort();
+    assert.equal(entries.length, 2);
+    assert.equal(entries[0], path.basename(file));
+    assert.match(entries[1], /^yt-frames-/);
     const text = await fs.readFile(file, 'utf8');
     assert.doesNotMatch(text, /<!--frame:|frame-3/);
     assert.match(text, /### Sizing\n!\[Video frame at 00:02\]/);

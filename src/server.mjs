@@ -55,7 +55,9 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
     const modes=job.modes.map(id=>MODES.find(m=>m.id===id)?.name||id);
     return `---\ntitle: ${yaml(job.title||job.videoId)}\nsource: ${job.url}\n${job.channel?`channel: ${yaml(job.channel)}\n`:''}created: ${job.createdAt.slice(0,10)}\nmodes: [${modes.map(yaml).join(', ')}]\n${job.goal?`goal: ${yaml(job.goal)}\n`:''}tags: [yt-watcher]\n---\n\n${linkTimestamps(job.content,job.url)}\n`;
   }
-  // Write a new note. Existing notes are never overwritten: a numbered copy is created instead.
+  // Write a new note inside its own folder named after the video, with the frames beside it:
+  // <folder>/<title>/<title>.md and <folder>/<title>/yt-frames-*/. Existing folders are never
+  // reused or overwritten: a numbered folder is created instead.
   async function saveNote(job, folder, expectedVault) {
     const {vault, folders} = await obsidianStatus();
     if (expectedVault && expectedVault !== vault) {
@@ -67,29 +69,30 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
     const directory = path.join(base, folder);
     if (await fs.realpath(directory) !== directory) throw Error('The selected folder changed. Choose it again.');
     const name = noteName(job.title || `YouTube ${job.videoId}`);
-    const {assets, content} = await prepareNoteImages(job, dataDir, directory);
-    try {
-      const text = noteText({...job, content});
-      for (let i = 1; i < 100; i++) {
-        const file = path.join(directory, `${name}${i > 1 ? ` (${i})` : ''}.md`);
-        try {
-          const handle = await fs.open(file, 'wx', 0o644);
-          try {
-            await handle.writeFile(text);
-          } catch (error) {
-            await fs.unlink(file);
-            throw error;
-          } finally {
-            await handle.close();
-          }
-          return {vault: path.basename(base), path: path.relative(base, file)};
-        } catch (error) {
-          if (error.code !== 'EEXIST') throw error;
-        }
+    let videoDir = null, videoName = name;
+    for (let i = 1; i < 100 && !videoDir; i++) {
+      videoName = `${name}${i > 1 ? ` (${i})` : ''}`;
+      try {
+        await fs.mkdir(path.join(directory, videoName));
+        videoDir = path.join(directory, videoName);
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
       }
-      throw Error('Too many notes with this title already exist in that folder.');
+    }
+    if (!videoDir) throw Error('Too many notes with this title already exist in that folder.');
+    try {
+      const {content} = await prepareNoteImages(job, dataDir, videoDir);
+      const file = path.join(videoDir, `${videoName}.md`);
+      const handle = await fs.open(file, 'wx', 0o644);
+      try {
+        await handle.writeFile(noteText({...job, content}));
+      } finally {
+        await handle.close();
+      }
+      return {vault: path.basename(base), path: path.relative(base, file)};
     } catch (error) {
-      if (assets) await fs.rm(assets, {recursive: true, force: true});
+      // The folder was created by this save, so removing it removes only this note's files.
+      await fs.rm(videoDir, {recursive: true, force: true});
       throw error;
     }
   }
