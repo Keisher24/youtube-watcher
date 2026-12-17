@@ -61,3 +61,20 @@ with tempfile.TemporaryDirectory() as folder:
   const result = spawnSync(python, ['-B', '-c', source], {encoding: 'utf8'});
   assert.equal(result.status, 0, result.stderr);
 });
+
+test('download progress distinguishes the current stream and handles unavailable estimates', () => {
+  const source = String.raw`
+import sys
+sys.path.insert(0, 'vendor/watch')
+from download import _progress_message
+prefix = 'watch-download-progress:'
+assert _progress_message(prefix + '7200\t"av1"\t"none"\t20\t40\tNA\t75') == (
+    'Downloading video · 2:00:00 source · 50% of video stream · ~2 min left for this stream')
+assert _progress_message(prefix + '7200\t"none"\t"opus"\t5\tNA\t20\t35') == (
+    'Downloading audio · 2:00:00 source · 25% of audio stream · <1 min left for this stream')
+assert _progress_message(prefix + 'NA\t"av1"\t"opus"\t5\tNA\tNA\tNA') == 'Downloading media'
+assert _progress_message('unrelated text') is None
+`;
+  const result = spawnSync(python, ['-B', '-c', source], {encoding: 'utf8'});
+  assert.equal(result.status, 0, result.stderr);
+});
