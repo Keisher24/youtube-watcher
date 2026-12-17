@@ -20,7 +20,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 from config import ConfigError, frame_cap, get_config, load_gemini_key, resolve_engine  # noqa: E402
 import gemini  # noqa: E402
-from download import download, fetch_captions, is_url, auth_args  # noqa: E402
+from download import download, fetch_captions, is_url, auth_args, reuse_youtube_media  # noqa: E402
 from frames import MAX_FPS, auto_fps, auto_fps_focus, extract_at_timestamps, extract_keyframes, extract_scene_or_uniform, format_time, get_metadata, merge_frames, parse_time, parse_timestamps, validate_controls  # noqa: E402
 from transcribe import filter_range, format_transcript, parse_vtt  # noqa: E402
 from whisper import load_api_key, transcribe_video  # noqa: E402
@@ -92,7 +92,7 @@ def run_gemini(args, config, key, start_sec, end_sec, auth) -> int:
     return 0
 
 
-def main() -> int:
+def main(*, media_sources=(), video_id=None) -> int:
     ap = argparse.ArgumentParser(
         prog="watch",
         description="Download a video, extract auto-scaled frames, and surface the transcript.",
@@ -182,9 +182,22 @@ def main() -> int:
     visual_error = None
     gaps = []
 
+    reused_media = None
     if url_source:
-        print("[watch] checking metadata/captions via yt-dlp…", file=sys.stderr)
-        dl = fetch_captions(args.source, work / "download", sub_lang=args.sub_lang or config["sub_lang"], **auth)
+        sub_lang = args.sub_lang or config["sub_lang"]
+        if media_sources and video_id:
+            reused_media = reuse_youtube_media(args.source, video_id, media_sources, work / "download", sub_lang=sub_lang)
+        if reused_media:
+            print("[watch] Reusing the saved download…", file=sys.stderr)
+            dl = reused_media
+            if not dl["subtitle_path"]:
+                print("[watch] Checking for captions for the saved video…", file=sys.stderr)
+                captions = fetch_captions(args.source, work / "captions", sub_lang=sub_lang, **auth)
+                dl.update(subtitle_path=captions["subtitle_path"],
+                          caption_track=captions["caption_track"], errors=captions["errors"])
+        else:
+            print("[watch] checking metadata/captions via yt-dlp…", file=sys.stderr)
+            dl = fetch_captions(args.source, work / "download", sub_lang=sub_lang, **auth)
         errors.extend(dl.get("errors", []))
         if dl.get("subtitle_path"):
             try:
@@ -199,7 +212,9 @@ def main() -> int:
     audio_only = detail == "transcript" and not cue_timestamps
     # Captions are assessed before range filtering: a quiet interval is not a missing track.
     need_media = not (audio_only and (track_available or backend_choice == "none") and url_source)
-    if need_media:
+    if need_media and reused_media:
+        video_path = reused_media["video_path"]
+    elif need_media:
         try:
             print("[watch] downloading media…" if url_source else "[watch] using local file…", file=sys.stderr)
             media = download(args.source, work / "download", audio_only=audio_only,

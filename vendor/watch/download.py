@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -162,6 +163,61 @@ def fetch_captions(url: str, out_dir: Path, *, sub_lang='auto', cookies_file=Non
     return result
 
 
+def _finished_media(run: Path) -> Path:
+    try:
+        lines = (run / 'final-path.jsonl').read_text(encoding='utf-8').splitlines()
+        if len(lines) != 1:
+            raise ValueError()
+        value = json.loads(lines[0])
+        if not isinstance(value, str) or not Path(value).is_absolute():
+            raise ValueError()
+        video = Path(value).resolve()
+        if (not video.is_relative_to(run.resolve()) or not video.is_file() or video.stat().st_size == 0
+                or video.suffix in ('.part', '.ytdl', '.json', '.vtt') or re.search(r'\.f\d+\.', video.name)):
+            raise ValueError()
+    except (OSError, ValueError, TypeError):
+        raise SystemExit('yt-dlp did not report one completed, nonempty media file inside this run directory.') from None
+    return video
+
+
+def reuse_youtube_media(url: str, video_id: str, sources: list[str], out_dir: Path, *, sub_lang: str) -> dict | None:
+    """Give the new run its own names for the full media and captions without copying bytes."""
+    for source in sources:
+        root = Path(source).resolve()
+        for previous in root.glob('watch-*/download/run-*'):
+            if not previous.resolve().is_relative_to(root):
+                continue
+            run = None
+            try:
+                info_path = previous / 'video.info.json'
+                raw = _read_metadata(info_path)
+                if (raw.get('id') != video_id or raw.get('extractor_key') != 'Youtube'
+                        or raw.get('live_status') not in ('not_live', 'was_live')
+                        or raw.get('vcodec') in (None, 'none')):
+                    continue
+                media = _finished_media(previous)
+                track = select_caption(raw, sub_lang)
+                subtitle = previous / f"video.{track['key']}.vtt" if track else None
+                if (subtitle and (not subtitle.resolve().is_relative_to(previous.resolve())
+                                  or not subtitle.is_file() or not subtitle.stat().st_size)):
+                    subtitle = None
+                run = _new_run(out_dir)
+                video = run / media.name
+                video.hardlink_to(media)
+                (run / 'video.info.json').hardlink_to(info_path)
+                if subtitle:
+                    (run / subtitle.name).hardlink_to(subtitle)
+                (run / 'final-path.jsonl').write_text(json.dumps(str(video)) + '\n', encoding='utf-8')
+                return {'video_path': str(video), 'subtitle_path': str(run / subtitle.name) if subtitle else None,
+                        'info': _summary(raw, url), 'downloaded': False,
+                        'caption_track': track if subtitle else None, 'errors': []}
+            except (OSError, SystemExit):
+                # The source may have been deleted, or this filesystem may not support hard links.
+                if run:
+                    shutil.rmtree(run, ignore_errors=True)
+    return None
+
+
 def download_url(url: str, out_dir: Path, audio_only: bool = False, *, context=None,
                  cookies_file=None, cookies_from_browser=None) -> dict:
     auth = auth_args(cookies_file, cookies_from_browser)
@@ -178,19 +234,7 @@ def download_url(url: str, out_dir: Path, audio_only: bool = False, *, context=N
     else:
         cmd += ['--', url]
     _run(cmd)
-    try:
-        lines = record.read_text(encoding='utf-8').splitlines()
-        if len(lines) != 1:
-            raise ValueError()
-        value = json.loads(lines[0])
-        if not isinstance(value, str) or not Path(value).is_absolute():
-            raise ValueError()
-        video = Path(value).resolve()
-        if (not video.is_relative_to(run.resolve()) or not video.is_file() or video.stat().st_size == 0
-                or video.suffix in ('.part', '.ytdl', '.json', '.vtt') or re.search(r'\.f\d+\.', video.name)):
-            raise ValueError()
-    except (OSError, ValueError, TypeError):
-        raise SystemExit('yt-dlp did not report one completed, nonempty media file inside this run directory.') from None
+    video = _finished_media(run)
     info = context.get('info') if context.get('info_path') else _summary(_read_metadata(run / 'video.info.json'), url)
     return {**context, 'video_path': str(video), 'subtitle_path': context.get('subtitle_path'),
             'info': info, 'downloaded': True, 'run_dir': str(run)}
