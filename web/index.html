@@ -10,8 +10,9 @@
 </head>
 <body>
 <div class="shell">
-  <aside class="sidebar">
+  <aside class="sidebar" id="sidebar">
     <a class="brand" href="#" aria-label="YT Watcher home"><span class="brand-mark" aria-hidden="true"></span>YT Watcher</a>
+    <div class="sidebar-label">Workspace</div>
     <nav aria-label="Main navigation">
       <button class="nav-item" data-page="create" id="newRun">YouTube Watch <kbd>⌘N</kbd></button>
       <button class="nav-item" data-page="shortForm">Reels &amp; TikTok</button>
@@ -26,7 +27,14 @@
       <button data-theme="beige">Beige</button>
     </div>
   </aside>
-  <main><div id="page" tabindex="-1"></div></main>
+  <main>
+    <div class="topbar">
+      <button id="toggleNav" aria-label="Toggle sidebar" aria-controls="sidebar" aria-expanded="true"></button>
+      <span class="crumb">Workspace</span><strong id="currentPage"></strong>
+      <button id="localStatus" class="link"></button>
+    </div>
+    <div id="page" tabindex="-1"></div>
+  </main>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/app.js" type="module"></script>

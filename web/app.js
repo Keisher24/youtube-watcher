@@ -76,7 +76,7 @@ const DETAIL = [['balanced', 'Up to 100 frames'], ['efficient', 'Up to 50 frames
 let state = {
   page: 'create', modes: [], runs: [], status: {}, providers: [], setup: {status: 'idle'},
   obsidian: {vault: '', folders: []}, defaultEngine: 'local', defaultAnalysis: 'claude',
-  selectedModes: new Set(['summary']), draft: blankDraft(), shortFormUrl: '', run: null, tab: 'notes', busy: false, filter: ''
+  selectedModes: new Set(['summary']), draft: blankDraft(), shortFormUrl: '', run: null, tab: 'notes', busy: false, filter: '', source: 'all'
 };
 let toastTimer, polling = false;
 
@@ -185,21 +185,41 @@ function navigate(page) {
 }
 function render() {
   ({create: renderCreate, shortForm: renderShortForm, library: renderLibrary, settings: renderSettings, result: renderResult})[state.page]?.();
-  $$('[data-page]').forEach(el => el.classList.toggle('active', el.dataset.page === state.page));
+  $('#currentPage').textContent = pageNames[state.page];
+  $$('[data-page]').forEach(el => {
+    if (el.dataset.page === state.page) el.setAttribute('aria-current', 'page');
+    else el.removeAttribute('aria-current');
+  });
   sidebar();
 }
+let recentMarkup;
 function sidebar() {
+  const ready = state.status.local?.ready;
+  $('#localStatus').textContent = ready ? 'Local processing ready' : 'Set up processing';
+  $('#localStatus').dataset.ready = String(Boolean(ready));
   const runs = [...state.runs].reverse();
   $('#libraryCount').textContent = runs.length || '';
-  $('#recentRuns').innerHTML = runs.slice(0, 12).map(r =>
+  const recent = runs.slice(0, 12).map(r =>
     `<button class="recent-item ${state.run?.id === r.id ? 'active' : ''}" data-run="${r.id}" title="${esc(titleOf(r))}">${PENDING.includes(r.status) ? '<span class="dot"></span>' : ''}${esc(titleOf(r))}</button>`
-  ).join('') || '<p class="recent-empty">Nothing yet.</p>';
-  $$('[data-run]', $('#recentRuns')).forEach(el => el.onclick = () => openRun(el.dataset.run));
+  ).join('') || '<p class="recent-empty">Your recent videos will appear here.</p>';
+  // Preserve keyboard focus and scroll position across unchanged polling responses.
+  const list = $('#recentRuns');
+  if (recentMarkup === recent) return;
+  recentMarkup = recent;
+  list.innerHTML = recent;
+  $$('[data-run]', list).forEach(el => el.onclick = () => openRun(el.dataset.run));
 }
 
 /* ---------- Create ---------- */
 const iconPaths = {
-  summary: 'M5 6h14M5 12h14M5 18h8',
+  panel: 'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2M9 3v18',
+  create: 'M6 5h12q4 0 4 4v6q0 4-4 4H6q-4 0-4-4V9q0-4 4-4M10 9l5 3-5 3z',
+  shortForm: 'M8 2h8q2 0 2 2v16q0 2-2 2H8q-2 0-2-2V4q0-2 2-2M10 9l5 3-5 3z',
+  library: 'M4 4v16M8 4v16M12 6v14M16 4l4 16',
+  settings: 'M3 7h4m6 0h8M3 17h9m6 0h3M7 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0M12 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
+  link: 'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2',
+  paste: 'M9 5H6q-2 0-2 2v13q0 2 2 2h12q2 0 2-2V7q0-2-2-2h-3M9 3h6v4H9z',
+  summary: 'M6 2h9l5 5v13q0 2-2 2H6q-2 0-2-2V4q0-2 2-2M14 2v6h6M8 12h8M8 16h6',
   teach: 'M2 8l10-5 10 5-10 5zM6 10v6q6 5 12 0v-6M22 8v8',
   playbook: 'M4 6l2 2 3-4M12 6h8M4 13l2 2 3-4M12 13h8M4 20h16',
   skill: 'M7 6l-5 6 5 6M17 6l5 6-5 6M14 3l-4 18',
@@ -210,19 +230,39 @@ function modeIcon(id) {
   return `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${iconPaths[id]}"/></svg>`;
 }
 
+const pageNames = {create: 'YouTube Watch', shortForm: 'Reels & TikTok', library: 'Library', settings: 'Settings', result: 'Video notes'};
+for (const button of $$('[data-page]')) {
+  button.insertAdjacentHTML('afterbegin', modeIcon(button.dataset.page));
+}
+$('#localStatus').onclick = () => navigate('settings');
+const toggle = $('#toggleNav');
+toggle.innerHTML = modeIcon('panel');
+toggle.onclick = () => {
+  const collapsed = $('.shell').toggleAttribute('data-collapsed');
+  toggle.setAttribute('aria-expanded', String(!collapsed));
+};
+
+// A decorative stack of Bézier curves, drawn locally in all three themes.
+function watchHeader(title, description) {
+  const lines = Array.from({length: 21}, (_, i) =>
+    `<path d="M0 46 C90 46 96 ${8+i*4} 158 ${38+i} S231 ${-40+i*6} 288 ${25+i*2} S361 ${50-i*2} 420 45"/>`);
+  return `<header class="page-head watch-head"><div><h1>${title}</h1><p>${description}</p></div>
+    <svg aria-hidden="true" viewBox="0 0 420 94">${lines.join('')}</svg></header>`;
+}
+
 function renderCreate() {
   const d = state.draft, folders = state.obsidian.folders || [];
   if (d.outputType === 'obsidian' && !folders.includes(d.folder)) d.folder = '';
   $('#page').innerHTML = `
-  <header class="page-head"><h1>YouTube Watch</h1></header>
+  ${watchHeader('YouTube Watch', 'Turn a video into notes you can use.')}
   ${!state.status.local?.ready ? '<div class="notice warn stack">Local video processing isn’t set up yet. <button type="button" class="link" data-go="settings">Set it up</button></div>' : ''}
   <form id="createForm" class="create" autocomplete="off">
     <div>
       <section class="card">
         <label class="label" for="videoUrl">YouTube link</label>
-        <div class="url-row">
-          <input id="videoUrl" name="url" type="url" required placeholder="https://www.youtube.com/watch?v=…" value="${esc(d.url)}">
-          <button type="button" class="button" id="pasteUrl">Paste</button>
+        <div class="url-row">${modeIcon('link')}
+          <input id="videoUrl" name="url" type="url" required placeholder="Paste a YouTube URL" value="${esc(d.url)}">
+          <button type="button" class="button" id="pasteUrl">${modeIcon('paste')}Paste</button>
         </div>
         <details class="more" ${d.start || d.end ? 'open' : ''}><summary>Choose a time range</summary>
           <div class="more-body">
@@ -232,7 +272,7 @@ function renderCreate() {
         </details>
       </section>
       <section class="card">
-        <div class="card-head"><h2>Note formats</h2><span class="hint">Pick one or more</span></div>
+        <div class="card-head"><h2>Note formats</h2><span class="hint">Select one or more</span></div>
         <div class="modes">${state.modes.map(m => `
           <button type="button" class="mode" data-mode="${m.id}" aria-pressed="${state.selectedModes.has(m.id)}">
             <span class="box" aria-hidden="true"></span>${modeIcon(m.id)}<b>${esc(m.name)}</b><small>${esc(m.description)}</small>
@@ -242,12 +282,13 @@ function renderCreate() {
       <section class="card">
         <div class="field">
           <label class="label" for="goal">Your goal <small>Recommended</small></label>
-          <input id="goal" name="goal" maxlength="2000" placeholder="e.g. Learn to launch and scale Meta ads for my agency" value="${esc(d.goal)}">
+          <input id="goal" name="goal" maxlength="2000" placeholder="What would you like to learn or apply?" value="${esc(d.goal)}">
         </div>
         <p class="hint" id="visualHint"></p>
       </section>
     </div>
     <aside class="card side">
+      <h2>${modeIcon('settings')} Analysis options</h2>
       <div class="field">
         <span class="field-label">AI provider</span>
         <div class="segmented" role="radiogroup" aria-label="AI provider">${PROVIDERS.map(id => `
@@ -280,10 +321,12 @@ function renderCreate() {
         </div>
       </details>
       <button class="button primary go" type="submit" id="submitRun">${state.busy ? 'Starting…' : 'Analyze video'}</button>
-      <p class="kbd-hint">⌘ Enter</p>
+      <p class="kbd-hint" role="status"></p>
     </aside>
   </form>`;
 
+  const advanced = $('.side details');
+  advanced.open = d.analysis === 'none' || d.engine !== 'local' || d.detail !== 'balanced';
   const form = $('#createForm');
   modelPicker($('#newModel'), d.analysis);
   form.onsubmit = submitRun;
@@ -296,9 +339,20 @@ function renderCreate() {
     el.setAttribute('aria-pressed', state.selectedModes.has(id));
     saveDraft(); updateCreate();
   });
-  $$('[data-provider]').forEach(el => el.onclick = () => { saveDraft(); state.draft.analysis = el.dataset.provider; saveDraft(); renderCreate(); });
-  $$('[data-output]').forEach(el => el.onclick = () => { saveDraft(); state.draft.outputType = el.dataset.output; renderCreate(); saveDraft(); });
-  $('#noAi').onchange = e => { saveDraft(); state.draft.analysis = e.target.checked ? 'none' : preferredProvider(); renderCreate(); saveDraft(); };
+  function changeOption(patch, focusSelector) {
+    saveDraft();
+    Object.assign(state.draft, patch);
+    const expanded = advanced.open;
+    renderCreate();
+    if (expanded) $('.side details').open = true;
+    saveDraft();
+    $(focusSelector).focus();
+  }
+  $$('[data-provider]').forEach(el => el.onclick = () =>
+    changeOption({analysis: el.dataset.provider}, '[data-provider][aria-checked="true"]'));
+  $$('[data-output]').forEach(el => el.onclick = () =>
+    changeOption({outputType: el.dataset.output}, '[data-output][aria-checked="true"]'));
+  $('#noAi').onchange = e => changeOption({analysis: e.target.checked ? 'none' : preferredProvider()}, '#noAi');
   $('#pasteUrl').onclick = async () => {
     try { $('#videoUrl').value = (await pasteText()).trim(); saveDraft(); updateCreate(); }
     catch { toast('Click the link field and press ⌘V to paste.'); $('#videoUrl').focus(); }
@@ -337,8 +391,10 @@ function updateCreate() {
   } else note.textContent = p.connection === 'connected'
     ? `Connected to ${LABEL[d.analysis]}.`
     : `Check your ${LABEL[d.analysis]} sign-in before starting.`;
-  $('#submitRun').disabled = Boolean(createBlocker());
-  $('#submitRun').title = createBlocker() && createBlocker() !== 'busy' ? createBlocker() : '';
+  const blocker = createBlocker();
+  $('.kbd-hint').textContent = state.busy ? 'Starting…' : blocker || '⌘ Enter to analyze';
+  $('#submitRun').disabled = Boolean(blocker);
+  $('#submitRun').title = blocker && blocker !== 'busy' ? blocker : '';
 }
 async function submitRun(e) {
   e?.preventDefault();
@@ -368,12 +424,12 @@ function renderShortForm() {
     ? state.defaultAnalysis : PROVIDERS.find(providerReady);
   const localReady = Boolean(state.status.local?.ready);
   $('#page').innerHTML = `
-    <header class="page-head"><h1>Reels &amp; TikTok</h1></header>
+    ${watchHeader('Reels &amp; TikTok', 'Turn a short clip into a practical lesson.')}
     <form id="shortForm" class="card stack" autocomplete="off">
       <label class="label" for="shortFormUrl">Instagram Reel or TikTok link</label>
-      <div class="url-row">
+      <div class="url-row">${modeIcon('link')}
         <input id="shortFormUrl" name="url" type="url" required placeholder="https://www.instagram.com/reel/…" value="${esc(state.shortFormUrl)}">
-        <button class="button" type="button" id="pasteShortForm">Paste</button>
+        <button class="button" type="button" id="pasteShortForm">${modeIcon('paste')}Paste</button>
       </div>
       <p class="provider-note">${!localReady
         ? 'Set up local video processing to watch clips. <button type="button" class="link" id="shortFormSettings">Open Settings</button>'
@@ -419,13 +475,23 @@ function renderLibrary() {
   <header class="page-head split"><div><h1>Library</h1><p>Every video you’ve analyzed, newest first.</p></div>
     <input id="librarySearch" class="search" type="search" aria-label="Search library" placeholder="Search titles, channels, goals…" value="${esc(state.filter)}">
   </header>
+  <div class="sources" role="group" aria-label="Video source">
+    ${['all', 'create', 'shortForm'].map(id => `<button data-source="${id}" aria-pressed="${state.source === id}">${id === 'all' ? 'All videos' : pageNames[id]}</button>`).join('')}
+  </div>
   <div id="libraryResults"></div>`;
+  $$('[data-source]').forEach(button => button.onclick = () => {
+    state.source = button.dataset.source;
+    $$('[data-source]').forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+    libraryResults();
+  });
   $('#librarySearch').oninput = e => { state.filter = e.target.value; libraryResults(); };
   libraryResults();
 }
 function libraryResults() {
   const q = state.filter.trim().toLowerCase();
-  const runs = [...state.runs].reverse().filter(r => `${r.title || ''} ${r.channel || ''} ${r.videoId} ${modeNames(r.modes)} ${r.goal || ''}`.toLowerCase().includes(q));
+  const runs = [...state.runs].reverse()
+    .filter(r => state.source === 'all' || (r.kind === 'short-form' ? 'shortForm' : 'create') === state.source)
+    .filter(r => `${r.title || ''} ${r.channel || ''} ${r.videoId} ${modeNames(r.modes)} ${r.goal || ''}`.toLowerCase().includes(q));
   $('#libraryResults').innerHTML = runs.length ? `<div class="list">${runs.map(r => `
     <button class="row" data-run="${r.id}">
       <img class="thumb" src="${thumb(r)}" alt="" loading="lazy">
@@ -436,7 +502,7 @@ function libraryResults() {
       </div>
       ${statusPill(r)}
     </button>`).join('')}</div>`
-    : `<div class="empty"><h2>${state.runs.length ? 'No matches' : 'No videos yet'}</h2><p>${state.runs.length ? 'Try a different search.' : 'Analyze a video and it will show up here.'}</p>${state.runs.length ? '' : '<button class="button" data-go="create">New video</button>'}</div>`;
+    : `<div class="empty">${modeIcon('library')}<h2>${state.runs.length ? 'No matches' : 'No videos yet'}</h2><p>${state.runs.length ? 'Try a different search or source.' : 'Analyze a video and it will show up here.'}</p>${state.runs.length ? '' : '<button class="button" data-go="create">New video</button>'}</div>`;
   $$('[data-run]', $('#libraryResults')).forEach(el => el.onclick = () => openRun(el.dataset.run));
   $$('[data-go]', $('#libraryResults')).forEach(el => el.onclick = () => navigate(el.dataset.go));
   hideBrokenThumbs($('#libraryResults'));
@@ -497,7 +563,7 @@ function renderResult() {
       <div class="toolbar"><button class="button small" data-install="claude">Add to Claude Code</button><button class="button small" data-install="codex">Add to Codex</button><button class="button small" id="copySkill">Copy SKILL.md</button></div>
     </div>` : ''}
   </div>
-  ${frames ? `<div class="tabs" role="tablist"><button role="tab" data-tab="notes" class="${state.tab === 'notes' ? 'active' : ''}">Notes</button><button role="tab" data-tab="frames" class="${state.tab === 'frames' ? 'active' : ''}">Frames (${frames})</button></div>` : ''}
+  ${frames ? `<div class="tabs" role="tablist" aria-label="Video output"><button role="tab" aria-selected="${state.tab === 'notes'}" data-tab="notes" class="${state.tab === 'notes' ? 'active' : ''}">Notes</button><button role="tab" aria-selected="${state.tab === 'frames'}" data-tab="frames" class="${state.tab === 'frames' ? 'active' : ''}">Frames (${frames})</button></div>` : ''}
   <div id="resultBody"></div>`;
 
   hideBrokenThumbs($('#page'));
@@ -533,7 +599,10 @@ function renderResult() {
   };
   $$('[data-tab]').forEach(el => el.onclick = () => {
     state.tab = el.dataset.tab;
-    $$('[data-tab]').forEach(b => b.classList.toggle('active', b === el));
+    $$('[data-tab]').forEach(b => {
+      b.classList.toggle('active', b === el);
+      b.setAttribute('aria-selected', String(b === el));
+    });
     renderResultBody();
   });
   renderResultBody();
@@ -706,7 +775,7 @@ function renderSettings() {
       <div class="card-head"><h2>AI accounts</h2></div>
       ${PROVIDERS.map(providerSetting).join('')}
       <div class="setting"><div><h3>Default for new videos</h3><p>You can switch on each video, or rerun a saved one with the other.</p></div>
-        <select id="defaultAnalysis">${PROVIDERS.map(id => `<option value="${id}" ${id === state.defaultAnalysis ? 'selected' : ''}>${LABEL[id]}</option>`).join('')}</select></div>
+        <select aria-label="Default AI provider" id="defaultAnalysis">${PROVIDERS.map(id => `<option value="${id}" ${id === state.defaultAnalysis ? 'selected' : ''}>${LABEL[id]}</option>`).join('')}</select></div>
     </section>
     <section class="card">
       <div class="card-head"><h2>Obsidian</h2></div>
@@ -787,6 +856,15 @@ async function poll() {
 $$('[data-page]').forEach(el => el.onclick = () => navigate(el.dataset.page));
 $('.brand').onclick = e => { e.preventDefault(); navigate('create'); };
 document.addEventListener('keydown', e => {
+  if (e.target.matches('[role="radio"], [role="tab"]') && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+    e.preventDefault();
+    const items = $$('button:enabled', e.target.parentElement);
+    const next = items.indexOf(e.target) + (e.key === 'ArrowRight' ? 1 : -1);
+    const button = items[e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (next + items.length) % items.length];
+    button.focus();
+    button.click();
+    return;
+  }
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
     const form = $('#createForm') || $('#shortForm');
     if (form) { e.preventDefault(); form.requestSubmit(); }

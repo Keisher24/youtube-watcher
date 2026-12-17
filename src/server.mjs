@@ -161,7 +161,22 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
     }catch(e){if(setupController.signal.aborted){setupState.status='cancelled';setupState.stage='Setup cancelled. Run it again to finish installation.';}else{setupState.status='failed';setupState.error=redact(e.message);setupState.stage='Setup needs attention.';}}
     finally{if(setupController.signal.aborted){setupState.status='cancelled';setupState.stage='Setup cancelled. Run it again to finish installation.';}setupTask=null;setupController=null;}
   }
-  const processRun=runProcess||((job,ctx)=>startPython(['run'],{...ctx,input:{...job,question:buildPrompt(job),outDir:path.join(dataDir,'evidence',job.id)}}));
+  const processRun = runProcess || ((job, ctx) => {
+    const evidence = path.join(dataDir, 'evidence');
+    const mediaSources = new Set();
+    if (job.engine === 'local' && job.kind !== 'short-form') {
+      for (const previous of [...jobs.values()].reverse()) {
+        if (previous.id === job.id || previous.engine !== 'local' ||
+            previous.kind === 'short-form' || previous.videoId !== job.videoId) continue;
+        const id = previous.evidenceId || previous.id;
+        if (/^[a-f0-9-]{36}$/.test(id)) mediaSources.add(path.join(evidence, id));
+      }
+    }
+    return startPython(['run'], {...ctx, input: {
+      ...job, question: buildPrompt(job), outDir: path.join(evidence, job.id),
+      mediaSources: [...mediaSources]
+    }});
+  });
   async function pump(){
     if(active||closing||setupTask)return;
     const job=[...jobs.values()].find(j=>j.status==='queued');if(!job)return;
