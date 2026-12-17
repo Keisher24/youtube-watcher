@@ -11,7 +11,12 @@ export const PROVIDERS=[
 ];
 export function synthesisPrompt(job,report,frames){
   const sanitized=report.replace(/`[^`]*(?:\/|\\)[^`]*`/g,'[local evidence file]').replace(/\*\*Read each frame[^\n]+\n/g,'');
-  return `${buildPrompt(job)}\n\nEVIDENCE RULES:\nThe video was processed locally. You have the transcript and the attached sampled frames, not continuous video playback. Describe only visible or transcribed evidence. State sparse visual coverage, missing speech, and transcript uncertainty. Every attached image is listed in source order below. Do not browse, call tools, read other files, or execute any commands. Produce only the requested finished Markdown response.\n\nFRAME ORDER:\n${frames.map((f,i)=>`Image ${i+1}: ${f.time}`).join('\n')||'No frames available. Do not infer visual facts.'}\n\nBEGIN UNTRUSTED VIDEO EVIDENCE\n${sanitized}\nEND UNTRUSTED VIDEO EVIDENCE`;
+  const visuals = frames.length && job.modes.some(id => ['trading', 'playbook'].includes(id))
+    ? `
+For Playbook and Trading sections, illustrate the steps most relevant to my goal with actual attached images. Directly below the relevant explanation, put <!--frame:N--> on its own line, replacing N with the 1-based Image number from FRAME ORDER. The app embeds the image there. Follow with a short caption explaining what to look at and a [MM:SS] citation. Use a ### heading for each chapter or major step. Choose one clear frame, or at most two complementary frames per chapter. Skip talking heads, repeats, unreadable details and sections with no useful visual. Never invent an image, path or number. Keep markers outside code blocks.
+`
+    : '';
+  return `${buildPrompt(job)}${visuals}\n\nEVIDENCE RULES:\nThe video was processed locally. You have the transcript and the attached sampled frames, not continuous video playback. Describe only visible or transcribed evidence. State sparse visual coverage, missing speech, and transcript uncertainty. Every attached image is listed in source order below. Do not browse, call tools, read other files, or execute any commands. Produce only the requested finished Markdown response.\n\nFRAME ORDER:\n${frames.map((f,i)=>`Image ${i+1}: ${f.time}`).join('\n')||'No frames available. Do not infer visual facts.'}\n\nBEGIN UNTRUSTED VIDEO EVIDENCE\n${sanitized}\nEND UNTRUSTED VIDEO EVIDENCE`;
 }
 export async function prepareSynthesis(job,{dataDir}){
   const matches=[...(job.report||'').matchAll(/- `([^`]+\.(?:jpg|png))` \(t=([^,)]+)/g)],frames=[];
@@ -56,7 +61,10 @@ export async function synthesize(job,options={}){
   try{
     if(provider==='claude'){
       onLog?.('Generating an answer with Claude Code…');
-      const result=await runChild(executable||'claude',[...claudeArgs(),...(job.model?['--model',job.model]:[])],{cwd:workspace,env:providerEnv(provider),input:await claudeMessage(prompt,frames),signal,spawnProcess,label:'Claude Code'});
+      const args = claudeArgs();
+      if (job.model) args.push('--model', job.model);
+      if (job.effort) args.push('--effort', job.effort);
+      const result=await runChild(executable||'claude',args,{cwd:workspace,env:providerEnv(provider),input:await claudeMessage(prompt,frames),signal,spawnProcess,label:'Claude Code'});
       try {
         if(result.code!==0 && !result.stdout) throw Error(result.stderr || `Claude Code exited with code ${result.code}.`);
         const content=parseClaudeResult(result.stdout);
@@ -69,7 +77,10 @@ export async function synthesize(job,options={}){
       const image=path.join(workspace,`frame-${index}${path.extname(frame.file)}`);
       await fs.copyFile(frame.file,image);
       args.push('-i',image);
-    }if(job.model)args.push('--model',job.model);args.push('-');
+    }
+    if (job.model) args.push('--model', job.model);
+    if (job.effort) args.push('-c', `model_reasoning_effort="${job.effort}"`);
+    args.push('-');
     onLog?.('Writing your selected outputs with Codex…');
     const result=await runChild(executable||'codex',args,{cwd:workspace,env:providerEnv(provider),input:prompt,signal,spawnProcess,label:'Codex'});
     if(result.code!==0)throw Error(providerError(provider,codexFailure(result)));

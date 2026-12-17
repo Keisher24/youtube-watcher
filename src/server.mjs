@@ -1,26 +1,118 @@
+import {prepareNoteImages} from './note-images.mjs';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
 import {PassThrough, Writable} from 'node:stream';
 import {fileURLToPath} from 'node:url';
 import {randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {synthesize as synthesizeProvider,PROVIDERS} from './synthesize.mjs';
 import {probeProvider} from './provider-security.mjs';
 import {findExecutable,runtimeEnv,redact,runChild} from './runtime.mjs';
-import {MODES,PROMPTS,validateRun,buildPrompt} from './domain.mjs';
+import {MODES,PROMPTS,validateRun,buildPrompt,extractSkill,noteName,reportMetadata,linkTimestamps} from './domain.mjs';
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const MAX_BODY=80000;
-export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(ROOT,'.data'),python=process.env.YT_WATCHER_PYTHON||null,runProcess,synthesize=synthesizeProvider,getStatus,setupProcess}={}) {
+const PLACEHOLDER_TITLE=/^Video [\w-]{11}$/;
+// Ask YouTube for the public title and channel. Local runs later confirm both from yt-dlp metadata.
+async function youtubeMetadata(url){
+  const res=await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(url)}`,{signal:AbortSignal.timeout(8000)});
+  if(!res.ok)return null;
+  const data=await res.json();
+  return {title:typeof data.title==='string'?data.title.slice(0,300):null,channel:typeof data.author_name==='string'?data.author_name.slice(0,200):null};
+}
+// Use the vault Obsidian last opened, so a fresh install points at the right place.
+async function detectVault(home){
+  try{
+    const config=JSON.parse(await fs.readFile(path.join(home,'Library/Application Support/obsidian/obsidian.json'),'utf8'));
+    const vaults=Object.values(config.vaults||{}).filter(v=>typeof v?.path==='string');
+    return (vaults.find(v=>v.open)||vaults.sort((a,b)=>(b.ts||0)-(a.ts||0))[0])?.path||'';
+  }catch{return '';}
+}
+function validFolder(folder){return typeof folder==='string'&&folder.trim()&&folder.length<=200&&!path.isAbsolute(folder)&&!folder.split(/[\\/]/).some(part=>!part||part==='..'||part.startsWith('.'));}
+export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(ROOT,'.data'),python=process.env.YT_WATCHER_PYTHON||null,runProcess,synthesize=synthesizeProvider,getStatus,setupProcess,lookupTitle,homeDir=os.homedir()}={}) {
   python=python||await findExecutable(process.platform==='win32'?'python':'python3')||'python3';
   await fs.mkdir(dataDir,{recursive:true,mode:0o700});
   const token=randomBytes(32).toString('hex'), jobs=new Map();
   let active=null,closing=false,writeChain=Promise.resolve(),setupTask=null,setupController=null;
   let setupState={status:'idle',stage:'',logs:[]};
-  let settings={prompts:PROMPTS,defaultEngine:'local',defaultAnalysis:'claude'};
+  let settings={prompts:PROMPTS,defaultEngine:'local',defaultAnalysis:'claude',obsidianVault:'',obsidianFolders:[]};
   try {settings={...settings,...JSON.parse(await fs.readFile(path.join(dataDir,'settings.json'),'utf8'))};}catch{}
-  try {for(const job of JSON.parse(await fs.readFile(path.join(dataDir,'runs.json'),'utf8'))){if(['running','queued'].includes(job.status)){job.status='interrupted';job.stage='App closed before this run finished.';}jobs.set(job.id,job);}}catch{}
+  if(!settings.obsidianVault&&!runProcess)settings.obsidianVault=await detectVault(homeDir);
+  const findTitle=lookupTitle===undefined?(runProcess?null:youtubeMetadata):lookupTitle;
+  try {for(const job of JSON.parse(await fs.readFile(path.join(dataDir,'runs.json'),'utf8'))){if(['running','queued'].includes(job.status)){job.status='interrupted';job.stage='App closed before this run finished.';}
+    if(!job.title||PLACEHOLDER_TITLE.test(job.title)){const meta=reportMetadata(job.report);job.title=meta.title;job.channel=job.channel||meta.channel;}
+    job.goal??='';job.output??={type:'chat'};
+    jobs.set(job.id,job);}}catch{}
   function atomic(name,value) {writeChain=writeChain.catch(()=>{}).then(async()=>{const tmp=path.join(dataDir,name+'.tmp');await fs.writeFile(tmp,JSON.stringify(value,null,2),{mode:0o600});await fs.rename(tmp,path.join(dataDir,name));});return writeChain;}
   const persist=()=>atomic('runs.json',[...jobs.values()]);
+  async function fillTitle(job){
+    if(job.title||!findTitle)return;
+    try{const meta=await findTitle(job.url);if(meta?.title&&!job.title){job.title=meta.title;job.channel=job.channel||meta.channel;for(const other of jobs.values())if((other.evidenceId||other.id)===(job.evidenceId||job.id)&&!other.title){other.title=job.title;other.channel=job.channel;}await persist();}}catch{}
+  }
+  for(const job of jobs.values())if(!job.title)void fillTitle(job);
+  function noteText(job){
+    const yaml=value=>JSON.stringify(String(value??''));
+    const modes=job.modes.map(id=>MODES.find(m=>m.id===id)?.name||id);
+    return `---\ntitle: ${yaml(job.title||job.videoId)}\nsource: ${job.url}\n${job.channel?`channel: ${yaml(job.channel)}\n`:''}created: ${job.createdAt.slice(0,10)}\nmodes: [${modes.map(yaml).join(', ')}]\n${job.goal?`goal: ${yaml(job.goal)}\n`:''}tags: [yt-watcher]\n---\n\n${linkTimestamps(job.content,job.url)}\n`;
+  }
+  // Write a new note. Existing notes are never overwritten: a numbered copy is created instead.
+  async function saveNote(job, folder, expectedVault) {
+    const {vault, folders} = await obsidianStatus();
+    if (expectedVault && expectedVault !== vault) {
+      throw Error('Your vault changed during processing. Select a folder to save again.');
+    }
+    if (!vault || !folders.includes(folder)) throw Error('Choose an available folder in your Obsidian vault.');
+    if (!job.content) throw Error('There is no finished output to save yet.');
+    const base = await fs.realpath(vault);
+    const directory = path.join(base, folder);
+    if (await fs.realpath(directory) !== directory) throw Error('The selected folder changed. Choose it again.');
+    const name = noteName(job.title || `YouTube ${job.videoId}`);
+    const {assets, content} = await prepareNoteImages(job, dataDir, directory);
+    try {
+      const text = noteText({...job, content});
+      for (let i = 1; i < 100; i++) {
+        const file = path.join(directory, `${name}${i > 1 ? ` (${i})` : ''}.md`);
+        try {
+          const handle = await fs.open(file, 'wx', 0o644);
+          try {
+            await handle.writeFile(text);
+          } catch (error) {
+            await fs.unlink(file);
+            throw error;
+          } finally {
+            await handle.close();
+          }
+          return {vault: path.basename(base), path: path.relative(base, file)};
+        } catch (error) {
+          if (error.code !== 'EEXIST') throw error;
+        }
+      }
+      throw Error('Too many notes with this title already exist in that folder.');
+    } catch (error) {
+      if (assets) await fs.rm(assets, {recursive: true, force: true});
+      throw error;
+    }
+  }
+  function skillRoot(target){
+    return target==='claude'?path.join(process.env.CLAUDE_CONFIG_DIR||path.join(homeDir,'.claude'),'skills'):path.join(process.env.CODEX_HOME||path.join(homeDir,'.codex'),'skills');
+  }
+  const excluded = new Set(['machine learning crash course', 'finance', 'econ']);
+  async function obsidianStatus() {
+    const vault = settings.obsidianVault;
+    let folders = [];
+    if (vault) {
+      try {
+        const entries = await fs.readdir(vault, {withFileTypes: true});
+        folders = entries.filter(entry => entry.isDirectory() && validFolder(entry.name)
+          && !excluded.has(entry.name.trim().toLowerCase()))
+          .map(entry => entry.name).sort((a, b) => a.localeCompare(b));
+      } catch {
+        // The vault can be offline. Preserve its configured path.
+      }
+    }
+    return {vault, folders};
+  }
+  const publicJob=({report,content,...j})=>j;
   async function startPython(args,{input,onLog,signal}={}) {
     const result=await runChild(python,[path.join(ROOT,'src/runner.py'),...args],{
       cwd:ROOT,env:runtimeEnv(),input:input?JSON.stringify(input):'',onLog,signal,
@@ -73,6 +165,7 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
       const result=job.evidenceId?{code:0,report:job.report}:await processRun(job,{signal:controller.signal,onLog:log=>{const lines=log.split('\n').filter(Boolean);if(lines.length){job.stage=lines.at(-1).replace(/^\[watch\]\s*/,'').slice(0,300);}}});
       if(controller.signal.aborted)return;
       job.report=result.report||'';
+      const meta=reportMetadata(job.report);if(meta.title){job.title=meta.title;job.channel=meta.channel||job.channel;}
       if(result.code!==0){job.status='failed';job.stage='The video engine could not finish.';job.error=job.report.split('## Unavailable evidence').at(-1).trim().slice(0,3000)||'No usable evidence was returned.';}
       else {
         if(job.engine==='local')job.evidenceReady=Boolean(job.report);
@@ -81,7 +174,24 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
           job.content=await synthesize(job,{dataDir,signal:controller.signal,onLog:log=>{job.stage=log;}});
           if(controller.signal.aborted)return;
         }
-        job.status='completed';job.stage=job.engine==='gemini'||['codex','claude'].includes(job.analysis)?'Your outputs are ready.':'Local evidence is ready.';job.content=job.content||(job.engine==='gemini'?job.report.split('## Answer (from Gemini)\n')[1]?.replace(/^\s*_[\s\S]*?_\s*/,'').trim()||job.report:job.report);}
+        if (!job.content) {
+          job.content = job.engine === 'gemini'
+            ? job.report.split('## Answer (from Gemini)\n')[1]?.replace(/^\s*_[\s\S]*?_\s*/, '').trim() || job.report
+            : job.report;
+        }
+        if (job.output?.type === 'obsidian' && !job.note) {
+          job.stage = 'Saving your note to Obsidian…';
+          try {
+            job.note = await saveNote(job, job.output.folder, job.output.vault);
+            delete job.noteError;
+          } catch (error) {
+            job.noteError = error.message;
+          }
+        }
+        job.status = 'completed';
+        job.stage = job.engine === 'gemini' || ['codex', 'claude'].includes(job.analysis)
+          ? 'Your outputs are ready.' : 'Local evidence is ready.';
+      }
       job.finishedAt=new Date().toISOString();
     }catch(e){if(!controller.signal.aborted){job.status='failed';job.stage='Processing stopped.';job.error=e.message;job.finishedAt=new Date().toISOString();}}
     finally{if(controller.signal.aborted){job.status='cancelled';job.stage='Cancelled by you.';job.finishedAt=new Date().toISOString();}await persist();const finished=active;active=null;finished?.resolveDone();void pump();}
@@ -94,7 +204,7 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
       if(!/^127\.0\.0\.1:\d+$/.test(host))return json(403,{error:'Invalid local host.'});
       const url=new URL(req.url,`http://${host}`);
       res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
-      res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+      res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://i.ytimg.com; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
       if(req.headers.origin&&req.headers.origin!==`http://${host}`)return json(403,{error:'Cross-origin requests are disabled.'});
       if(url.pathname.startsWith('/api/')){
         const provided=String(req.headers['x-watcher-token']||url.searchParams.get('token')||'');
@@ -106,11 +216,11 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
         }
         if(req.method==='GET'&&url.pathname==='/api/bootstrap'){
           let status;try{status=await readStatus();}catch(e){status={error:e.message,geminiReady:false,tools:{}};}
-          return json(200,{modes:MODES,prompts:settings.prompts,defaultEngine:settings.defaultEngine,defaultAnalysis:settings.defaultAnalysis,providers:await providerStatus(),setup:setupSnapshot(),status,runs:[...jobs.values()].map(({report,content,...j})=>j)});
+          return json(200,{modes:MODES,prompts:settings.prompts,defaultEngine:settings.defaultEngine,defaultAnalysis:settings.defaultAnalysis,obsidian:await obsidianStatus(),providers:await providerStatus(),setup:setupSnapshot(),status,runs:[...jobs.values()].map(publicJob)});
         }
         if(req.method==='GET'&&url.pathname==='/api/setup'){
           let status;try{status=await readStatus();}catch(e){status={error:redact(e.message),local:{ready:false,whisperxReady:false,missingTools:[]}};}
-          return json(200,{setup:setupSnapshot(),status,providers:await providerStatus()});
+          return json(200,{setup:setupSnapshot(),status,providers:await providerStatus(),obsidian:await obsidianStatus()});
         }
         if(req.method==='POST'&&url.pathname==='/api/setup'){
           if(body.consent!==true)return json(400,{error:'Confirm the package and model downloads before installing WhisperX.'});
@@ -121,15 +231,26 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
         if(req.method==='POST'&&url.pathname==='/api/setup/cancel'){
           setupController?.abort();return json(200,setupSnapshot());
         }
-        if(req.method==='GET'&&url.pathname==='/api/runs')return json(200,[...jobs.values()].map(({report,content,...j})=>j));
+        if(req.method==='GET'&&url.pathname==='/api/runs')return json(200,[...jobs.values()].map(publicJob));
         if(req.method==='PUT'&&url.pathname==='/api/settings'){
+          if(body.prompts===undefined)body.prompts=settings.prompts;
           if(!Array.isArray(body.prompts)||body.prompts.length!==4||body.prompts.some(p=>!p||typeof p.id!=='string'||typeof p.name!=='string'||!p.name.trim()||p.name.length>120||typeof p.text!=='string'||p.text.length>8000)||new Set(body.prompts.map(p=>p.id)).size!==4||body.prompts.some(p=>!PROMPTS.some(d=>d.id===p.id)))return json(400,{error:'Provide four named prompts, each under 8,000 characters.'});
           if(!['local','gemini'].includes(body.defaultEngine))return json(400,{error:'Invalid default engine.'});
           if(body.defaultAnalysis!==undefined&&!['codex','claude','none'].includes(body.defaultAnalysis))return json(400,{error:'Invalid default analysis provider.'});
-          settings={prompts:body.prompts.map(({id,name,text})=>({id,name,text})),defaultEngine:body.defaultEngine,defaultAnalysis:body.defaultAnalysis||settings.defaultAnalysis};await atomic('settings.json',settings);return json(200,settings);
+          let {obsidianVault=settings.obsidianVault,obsidianFolders=settings.obsidianFolders}=body;
+          if(typeof obsidianVault!=='string'||obsidianVault.length>1024||(obsidianVault&&!path.isAbsolute(obsidianVault)))return json(400,{error:'Use the full path to your Obsidian vault folder.'});
+          if(obsidianVault&&obsidianVault!==settings.obsidianVault){try{if(!(await fs.stat(obsidianVault)).isDirectory())throw Error();}catch{return json(400,{error:'That Obsidian vault folder does not exist.'});}}
+          if(!Array.isArray(obsidianFolders)||obsidianFolders.length>40||obsidianFolders.some(f=>!validFolder(f)))return json(400,{error:'Use folder names inside your vault.'});
+          settings={prompts:body.prompts.map(({id,name,text})=>({id,name,text})),defaultEngine:body.defaultEngine,defaultAnalysis:body.defaultAnalysis||settings.defaultAnalysis,obsidianVault,obsidianFolders:[...new Set(obsidianFolders.map(f=>f.trim()))]};await atomic('settings.json',settings);return json(200,{...settings,obsidian:await obsidianStatus()});
         }
         if(req.method==='POST'&&url.pathname==='/api/runs'){
           let run;try{run=validateRun(body);}catch(e){return json(400,{error:e.message});}
+          if(run.output.type==='obsidian'){
+            if(run.engine==='local'&&run.analysis==='none')return json(400,{error:'Choose Codex or Claude to save a finished note to Obsidian.'});
+            const destination = await obsidianStatus();
+            run.output.vault = destination.vault;
+            if(!destination.folders.includes(run.output.folder))return json(400,{error:'Choose an available folder in your Obsidian vault.'});
+          }
           if([...jobs.values()].filter(j=>['queued','running'].includes(j.status)).length>=10)return json(429,{error:'The queue is full. Wait for a run to finish.'});
           if(setupTask)return json(409,{error:'Local setup is running. Wait for WhisperX to finish installing.'});
           if(run.engine==='local'&&!runProcess){
@@ -139,24 +260,39 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
           }
           if(run.engine==='gemini'&&!runProcess){const s=await readStatus();if(!s.geminiReady)return json(400,{error:'No Gemini key is configured. Add it to your existing watch configuration first.'});}
           const blocked=queueError();if(blocked)return json(409,{error:blocked});
-          const job={...run,id:randomUUID(),createdAt:new Date().toISOString(),status:'queued',stage:'Waiting in queue',title:`Video ${run.videoId}`};await enqueue(job);return json(201,job);
+          const job={...run,id:randomUUID(),createdAt:new Date().toISOString(),status:'queued',stage:'Waiting in queue',title:null,channel:null};await enqueue(job);void fillTitle(job);return json(201,job);
         }
-        const match=url.pathname.match(/^\/api\/runs\/([a-f0-9-]+)(?:\/(cancel|export|frame|regenerate))?$/);
+        const match=url.pathname.match(/^\/api\/runs\/([a-f0-9-]+)(?:\/(cancel|export|frame|regenerate|obsidian|skill))?$/);
         if(match){const job=jobs.get(match[1]);if(!job)return json(404,{error:'Run not found.'});
-          if(req.method==='GET'&&!match[2])return json(200,job);
+          if(req.method==='GET'&&!match[2]){const skill=extractSkill(job.content);return json(200,{...job,skill:skill&&{name:skill.name,description:skill.description}});}
+          if(req.method==='POST'&&match[2]==='obsidian'){
+            if(job.status!=='completed'||!job.content||(job.engine==='local'&&!['codex','claude'].includes(job.analysis)))return json(409,{error:'Only finished AI outputs can be saved to Obsidian.'});
+            try{job.note=await saveNote(job, body.folder);delete job.noteError;await persist();return json(200,job);}catch(e){return json(400,{error:e.message});}
+          }
+          if(req.method==='POST'&&match[2]==='skill'){
+            const skill=extractSkill(job.content);if(!skill)return json(404,{error:'This output has no agent skill. Run it with the Agent skill output selected.'});
+            if(!['claude','codex'].includes(body.target))return json(400,{error:'Choose Claude Code or Codex.'});
+            const file=path.join(skillRoot(body.target),skill.name,'SKILL.md');
+            let exists=false;try{await fs.access(file);exists=true;}catch{}
+            if(exists&&body.overwrite!==true)return json(409,{error:`A skill named ${skill.name} already exists.`,exists:true,path:file});
+            await fs.mkdir(path.dirname(file),{recursive:true});
+            const tmp=file+'.tmp';await fs.writeFile(tmp,skill.body,{mode:0o644});await fs.rename(tmp,file);
+            return json(200,{installed:true,name:skill.name,target:body.target,path:file});
+          }
           if(req.method==='POST'&&match[2]==='regenerate'){
             if(job.engine!=='local'||!job.report||['queued','running'].includes(job.status)||
                !(job.evidenceReady||job.status==='completed'||job.stage==='Processing stopped.')){
               return json(409,{error:'This workspace has no completed local evidence to reuse.'});
             }
             if(!['codex','claude'].includes(body.analysis))return json(400,{error:'Choose Codex or Claude Code.'});
-            let run;try{run=validateRun({...job,analysis:body.analysis,model:body.model||''});}catch(e){return json(400,{error:e.message});}
+            let run;try{run=validateRun({...job,analysis:body.analysis,model:body.model ?? '',effort:body.effort ?? ''});}catch(e){return json(400,{error:e.message});}
+            if (run.output.type === 'obsidian') run.output.vault = settings.obsidianVault;
             const unavailable=await connectionError(run.analysis);
             if(unavailable)return json(400,{error:unavailable});
             if(!jobs.has(job.id))return json(404,{error:'The original workspace was deleted.'});
             const blocked=queueError();if(blocked)return json(409,{error:blocked});
             const next={...run,id:randomUUID(),evidenceId:job.evidenceId||job.id,evidenceReady:true,
-              report:job.report,title:job.title,createdAt:new Date().toISOString(),status:'queued',stage:'Waiting to analyze saved evidence'};
+              report:job.report,title:job.title,channel:job.channel,createdAt:new Date().toISOString(),status:'queued',stage:'Waiting to analyze saved evidence'};
             await enqueue(next);
             return json(201,next);
           }
@@ -165,8 +301,8 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
           }
           if(req.method==='DELETE'&&!match[2]){if(['queued','running'].includes(job.status))return json(409,{error:'Cancel this run before deleting it.'});jobs.delete(job.id);await persist();const evidenceId=job.evidenceId||job.id;if(![...jobs.values()].some(j=>(j.evidenceId||j.id)===evidenceId))await fs.rm(path.join(dataDir,'evidence',evidenceId),{recursive:true,force:true});return json(200,{deleted:true});}
           if(req.method==='GET'&&match[2]==='export'){
-            const text=`# YT Watcher\n\nSource: ${job.url}\nCreated: ${job.createdAt}\nEngine: ${job.engine}\nStatus: ${job.status}\nOutputs: ${job.modes.join(', ')}\n\n${job.engine==='local'&&!['codex','claude'].includes(job.analysis)?'Local evidence only. Selected prompts have not been processed by an AI model.\n\n':''}${job.content||job.report||job.error||'No output yet.'}\n\n---\n\n## Applied prompt\n\n${buildPrompt(job)}`;
-            res.writeHead(200,{'Content-Type':'text/markdown; charset=utf-8','Content-Disposition':`attachment; filename="yt-watcher-${job.videoId}.md"`});return res.end(text);
+            const text=`# ${job.title||`YouTube video ${job.videoId}`}\n\nSource: ${job.url}${job.channel?`\nChannel: ${job.channel}`:''}\nCreated: ${job.createdAt.slice(0,10)}\n\n${job.prompts?.length ? buildPrompt(job) + '\n\n' : ''}Outputs: ${job.modes.map(id=>MODES.find(m=>m.id===id)?.name||id).join(', ')}${job.goal?`\nGoal: ${job.goal}`:''}\n\n${job.engine==='local'&&!['codex','claude'].includes(job.analysis)?'Local evidence only. No AI model has processed this video yet.\n\n':''}${linkTimestamps(job.content||job.report||job.error||'No output yet.',job.url)}\n`;
+            res.writeHead(200,{'Content-Type':'text/markdown; charset=utf-8','Content-Disposition':`attachment; filename="${noteName(job.title||job.videoId).replace(/[^\x20-\x7e]/g,'_')}.md"`});return res.end(text);
           }
           if(req.method==='GET'&&match[2]==='frame'){
             const n=Number(url.searchParams.get('index'));const frames=[...(job.report||'').matchAll(/- `([^`]+\.(?:jpg|png))` \(t=([^,)]+)/g)];

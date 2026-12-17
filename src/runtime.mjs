@@ -16,6 +16,24 @@ export async function findExecutable(name,{env=process.env,access=fs.access}={})
     const names=process.platform==='win32'?[name+'.exe',name+'.cmd',name]:[name];
     for(const file of names){const candidate=path.join(dir,file);try{await access(candidate,1);return candidate;}catch{}}
   }
+  if(name==='claude')return bundledClaude({env,access});
+  return null;
+}
+// The Claude desktop app ships the official Claude Code CLI and keeps it updated.
+// Use it when no standalone `claude` is on PATH, so a signed-in desktop user can connect without a separate install.
+export async function bundledClaude({env=process.env,access=fs.access,readdir=fs.readdir,platform=process.platform}={}){
+  if(platform!=='darwin')return null;
+  const root=path.join(env.HOME||os.homedir(),'Library/Application Support/Claude/claude-code');
+  const version=v=>v.split('.').map(n=>Number.parseInt(n,10)||0);
+  const newer=(a,b)=>{const x=version(a),y=version(b);for(let i=0;i<Math.max(x.length,y.length);i++){if((x[i]||0)!==(y[i]||0))return (y[i]||0)-(x[i]||0);}return 0;};
+  let versions;try{versions=(await readdir(root)).filter(v=>/^\d+(?:\.\d+)*$/.test(v)).sort(newer);}catch{return null;}
+  for(const v of versions){
+    let builds;try{builds=await readdir(path.join(root,v));}catch{continue;}
+    for(const build of builds){
+      const candidate=path.join(root,v,build,'claude.app/Contents/MacOS/claude');
+      try{await access(candidate,1);return candidate;}catch{}
+    }
+  }
   return null;
 }
 export function redact(text){return String(text).replace(/(?:AIza[\w-]{25,}|sk-[\w-]{20,}|gh[pousr]_[\w]{20,})/g,'[redacted credential]');}

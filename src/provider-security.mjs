@@ -6,7 +6,8 @@ import {findExecutable, redact, runChild, runtimeEnv} from './runtime.mjs';
 export function providerEnv(provider, source=process.env) {
   const {PATH}=runtimeEnv(source);
   const env={PATH, HOME:source.HOME || os.homedir()};
-  for(const key of ['USERPROFILE','SystemRoot','TEMP','TMP','TMPDIR','LANG','LC_ALL']) {
+  // USER/LOGNAME let Claude Code find its macOS Keychain sign-in; without them it reports signed out.
+  for(const key of ['USER','LOGNAME','USERPROFILE','SystemRoot','TEMP','TMP','TMPDIR','LANG','LC_ALL']) {
     if(source[key]) env[key]=source[key];
   }
   const configHome=provider==='codex'?'CODEX_HOME':'CLAUDE_CONFIG_DIR';
@@ -33,6 +34,12 @@ const loginCommand={codex:'codex login',claude:'claude auth login'};
 export async function probeProvider(id) {
   const executable=await findExecutable(id);
   if(!executable) return {available:false,connection:'missing'};
+  const bundled=id==='claude'&&executable.includes('/Library/Application Support/Claude/claude-code/');
+  const info={bundled,command:bundled?`"${executable}"`:id};
+  const status=await probeStatus(id,executable);
+  return {...status,...info};
+}
+async function probeStatus(id,executable){
   try {
     const commands=id==='codex'?['login','status']:['--safe-mode','auth','status'];
     const result=await runChild(executable,commands,{env:providerEnv(id),timeoutMs:8000,maxOutput:65536});
