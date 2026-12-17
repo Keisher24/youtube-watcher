@@ -90,7 +90,7 @@ def _read_metadata(path: Path) -> dict:
 
 def _summary(raw: dict, url: str) -> dict:
     return {'title': raw.get('title'), 'uploader': raw.get('uploader') or raw.get('channel'),
-            'duration': raw.get('duration'), 'url': raw.get('webpage_url') or url}
+            'duration': raw.get('duration'), 'description': raw.get('description'), 'url': raw.get('webpage_url') or url}
 
 
 def select_caption(info: dict, language: str = 'auto') -> dict | None:
@@ -191,7 +191,7 @@ def download_url(url: str, out_dir: Path, audio_only: bool = False, *, context=N
             raise ValueError()
     except (OSError, ValueError, TypeError):
         raise SystemExit('yt-dlp did not report one completed, nonempty media file inside this run directory.') from None
-    info = context.get('info') or _summary(_read_metadata(run / 'video.info.json'), url)
+    info = context.get('info') if context.get('info_path') else _summary(_read_metadata(run / 'video.info.json'), url)
     return {**context, 'video_path': str(video), 'subtitle_path': context.get('subtitle_path'),
             'info': info, 'downloaded': True, 'run_dir': str(run)}
 

@@ -76,7 +76,7 @@ const DETAIL = [['balanced', 'Up to 100 frames'], ['efficient', 'Up to 50 frames
 let state = {
   page: 'create', modes: [], runs: [], status: {}, providers: [], setup: {status: 'idle'},
   obsidian: {vault: '', folders: []}, defaultEngine: 'local', defaultAnalysis: 'claude',
-  selectedModes: new Set(['summary']), draft: blankDraft(), run: null, tab: 'notes', busy: false, filter: ''
+  selectedModes: new Set(['summary']), draft: blankDraft(), shortFormUrl: '', run: null, tab: 'notes', busy: false, filter: ''
 };
 let toastTimer, polling = false;
 
@@ -113,11 +113,11 @@ function openExternal(url) { window.open(url, '_blank', 'noopener,noreferrer'); 
 const provider = id => state.providers.find(p => p.id === id);
 const providerReady = id => id === 'none' || Boolean(provider(id)?.available);
 const preferredProvider = () => providerReady(state.defaultAnalysis) ? state.defaultAnalysis : PROVIDERS.find(providerReady) || state.defaultAnalysis || 'claude';
-const modeName = id => state.modes.find(m => m.id === id)?.name || id;
+const modeName = id => id === 'short-form' ? 'Short-form lesson' : state.modes.find(m => m.id === id)?.name || id;
 const modeNames = ids => ids.map(modeName).join(', ');
-const thumb = id => `https://i.ytimg.com/vi/${encodeURIComponent(id)}/mqdefault.jpg`;
+const thumb = r => r.kind === 'short-form' ? '/icon.svg' : `https://i.ytimg.com/vi/${encodeURIComponent(r.videoId)}/mqdefault.jpg`;
 const hasAI = r => r.engine === 'gemini' || PROVIDERS.includes(r.analysis);
-function titleOf(r) { return r.title || (PENDING.includes(r.status) ? 'Getting video title…' : `YouTube video ${r.videoId}`); }
+function titleOf(r) { return r.title || (PENDING.includes(r.status) ? 'Getting video title…' : `${r.kind === 'short-form' ? 'Short-form video' : 'YouTube video'} ${r.videoId}`); }
 function dateOf(value) {
   const d = new Date(value), now = new Date();
   return d.toLocaleDateString(undefined, {month: 'short', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() ? {year: 'numeric'} : {})});
@@ -184,7 +184,7 @@ function navigate(page) {
   window.scrollTo(0, 0);
 }
 function render() {
-  ({create: renderCreate, library: renderLibrary, settings: renderSettings, result: renderResult})[state.page]?.();
+  ({create: renderCreate, shortForm: renderShortForm, library: renderLibrary, settings: renderSettings, result: renderResult})[state.page]?.();
   $$('[data-page]').forEach(el => el.classList.toggle('active', el.dataset.page === state.page));
   sidebar();
 }
@@ -214,7 +214,7 @@ function renderCreate() {
   const d = state.draft, folders = state.obsidian.folders || [];
   if (d.outputType === 'obsidian' && !folders.includes(d.folder)) d.folder = '';
   $('#page').innerHTML = `
-  <header class="page-head"><h1>Create video notes</h1></header>
+  <header class="page-head"><h1>YouTube Watch</h1></header>
   ${!state.status.local?.ready ? '<div class="notice warn stack">Local video processing isn’t set up yet. <button type="button" class="link" data-go="settings">Set it up</button></div>' : ''}
   <form id="createForm" class="create" autocomplete="off">
     <div>
@@ -362,6 +362,57 @@ async function submitRun(e) {
   finally { state.busy = false; if (state.page === 'create') updateCreate(); }
 }
 
+/* ---------- Short-form ---------- */
+function renderShortForm() {
+  const analysis = PROVIDERS.includes(state.defaultAnalysis) && providerReady(state.defaultAnalysis)
+    ? state.defaultAnalysis : PROVIDERS.find(providerReady);
+  const localReady = Boolean(state.status.local?.ready);
+  $('#page').innerHTML = `
+    <header class="page-head"><h1>Reels &amp; TikTok</h1></header>
+    <form id="shortForm" class="card stack" autocomplete="off">
+      <label class="label" for="shortFormUrl">Instagram Reel or TikTok link</label>
+      <div class="url-row">
+        <input id="shortFormUrl" name="url" type="url" required placeholder="https://www.instagram.com/reel/…" value="${esc(state.shortFormUrl)}">
+        <button class="button" type="button" id="pasteShortForm">Paste</button>
+      </div>
+      <p class="provider-note">${!localReady
+        ? 'Set up local video processing to watch clips. <button type="button" class="link" id="shortFormSettings">Open Settings</button>'
+        : !analysis
+          ? 'Connect Codex or Claude to analyze clips. <button type="button" class="link" id="shortFormSettings">Open Settings</button>'
+          : `Analyzes with ${LABEL[analysis]} and saves the lesson in Library.`}</p>
+      <button class="button primary" type="submit" ${!localReady || !analysis || state.busy ? 'disabled' : ''}>Analyze clip</button>
+    </form>`;
+  const form = $('#shortForm'), field = $('#shortFormUrl');
+  const settingsButton = $('#shortFormSettings');
+  if (settingsButton) settingsButton.onclick = () => navigate('settings');
+  field.oninput = () => { state.shortFormUrl = field.value; };
+  $('#pasteShortForm').onclick = async () => {
+    try {
+      const value = (await pasteText()).trim();
+      if (form.isConnected) state.shortFormUrl = field.value = value;
+    } catch { if (form.isConnected) field.focus(); }
+  };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (state.busy || !analysis || !localReady) return;
+    const button = $('button[type="submit"]', form);
+    state.busy = button.disabled = true;
+    button.textContent = 'Starting…';
+    try {
+      const run = await post('/runs', {kind: 'short-form', url: field.value.trim(), analysis, ...preferences[analysis]});
+      state.runs.push(run);
+      state.shortFormUrl = '';
+      if (state.page === 'shortForm') await openRun(run.id);
+      else sidebar();
+    } catch (error) { toast(error.message); }
+    finally {
+      state.busy = false;
+      if (state.page === 'shortForm') renderShortForm();
+      else if (state.page === 'create') updateCreate();
+    }
+  };
+}
+
 /* ---------- Library ---------- */
 function renderLibrary() {
   $('#page').innerHTML = `
@@ -377,7 +428,7 @@ function libraryResults() {
   const runs = [...state.runs].reverse().filter(r => `${r.title || ''} ${r.channel || ''} ${r.videoId} ${modeNames(r.modes)} ${r.goal || ''}`.toLowerCase().includes(q));
   $('#libraryResults').innerHTML = runs.length ? `<div class="list">${runs.map(r => `
     <button class="row" data-run="${r.id}">
-      <img class="thumb" src="${thumb(r.videoId)}" alt="" loading="lazy">
+      <img class="thumb" src="${thumb(r)}" alt="" loading="lazy">
       <div>
         <h3>${esc(titleOf(r))}</h3>
         <div class="meta">${[r.channel, dateOf(r.createdAt), engineOf(r)].filter(Boolean).map(esc).join(' · ')}</div>
@@ -418,7 +469,7 @@ function renderResult() {
   $('#page').innerHTML = `
   <button class="back" id="back">← Library</button>
   <header class="result-head">
-    <img class="thumb" src="${thumb(r.videoId)}" alt="">
+    <img class="thumb" src="${thumb(r)}" alt="">
     <div>
       <h1>${esc(titleOf(r))}</h1>
       <div class="meta">${[r.channel, dateOf(r.createdAt), engineOf(r)].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join('')}${statusPill(r)}</div>
@@ -545,7 +596,7 @@ function inline(source, url) {
   let t = String(source).replace(/`([^`]+)`/g, (_, code) => { codes.push(code); return `\u0000${codes.length - 1}\u0000`; });
   t = esc(t);
   t = t.replace(/\[((?:\d{1,2}:)?\d{1,2}:[0-5]\d(?:\s*[-–]\s*(?:\d{1,2}:)?\d{1,2}:[0-5]\d)?)\](?!\()/g, (all, stamp) => {
-    if (!url) return all;
+    if (!url?.startsWith('https://www.youtube.com/watch?v=')) return all;
     const seconds = stamp.split(/\s*[-–]\s*/)[0].split(':').reduce((n, p) => n * 60 + Number(p), 0);
     return `<a class="ts" href="${esc(url)}&amp;t=${seconds}s" target="_blank" rel="noopener noreferrer">${stamp}</a>`;
   });
@@ -736,7 +787,10 @@ async function poll() {
 $$('[data-page]').forEach(el => el.onclick = () => navigate(el.dataset.page));
 $('.brand').onclick = e => { e.preventDefault(); navigate('create'); };
 document.addEventListener('keydown', e => {
-  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && state.page === 'create') { e.preventDefault(); $('#createForm')?.requestSubmit(); }
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    const form = $('#createForm') || $('#shortForm');
+    if (form) { e.preventDefault(); form.requestSubmit(); }
+  }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') { e.preventDefault(); navigate('create'); $('#videoUrl')?.focus(); }
 });
 window.addEventListener('beforeunload', saveDraft);

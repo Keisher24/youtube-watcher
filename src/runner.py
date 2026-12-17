@@ -32,6 +32,8 @@ def main():
     argv = ['watch', request['url'], '--engine', request['engine'], '--question', request['question'], '--out-dir', request['outDir']]
     if request['engine'] == 'local':
         argv.extend(['--detail', request['detail'], '--whisper', 'whisperx'])
+    if request.get('kind') == 'short-form':
+        argv.extend(['--include-description', '--resolution', '720', '--max-frames', '36'])
     for flag in ('start', 'end'):
         if request.get(flag): argv.extend(['--' + flag, request[flag]])
     sys.argv = argv

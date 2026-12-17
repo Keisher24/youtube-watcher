@@ -1,3 +1,5 @@
+import {SHORT_FORM_MODE, shortFormPrompt, shortFormSource} from './short-form.mjs';
+
 // Output modes. `instruction` is sent to the model verbatim under the mode's heading.
 export const MODES = [
   {id:'summary',name:'Summary',description:'Main takeaway, then key points by timestamp.',
@@ -31,12 +33,15 @@ function text(value,max,label){
 
 export function validateRun(input) {
   if (!input || typeof input !== 'object') throw Error('A run must contain a video link and selected outputs.');
-  let u; try {u=new URL(input.url);} catch {throw Error('Paste a valid YouTube video link.');}
-  const host=u.hostname.toLowerCase();
-  if(u.protocol!=='https:' || u.username || u.password || u.port || !['youtube.com','www.youtube.com','m.youtube.com','youtu.be'].includes(host)) throw Error('Use an HTTPS YouTube or youtu.be video link.');
-  const id=host==='youtu.be'?u.pathname.slice(1):u.pathname==='/watch'?u.searchParams.get('v'):u.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)$/)?.[1];
-  if(!/^[\w-]{11}$/.test(id||'')) throw Error('That link does not contain a valid YouTube video ID.');
-  if(!Array.isArray(input.modes)||!input.modes.length||input.modes.some(x=>!MODES.some(m=>m.id===x))) throw Error('Choose at least one output.');
+  if (input.kind !== undefined && !['youtube', 'short-form'].includes(input.kind)) throw Error('Choose a video type.');
+  const isShortForm = input.kind === 'short-form';
+  const source = isShortForm ? shortFormSource(input.url) : youtubeSource(input.url);
+  if (isShortForm) {
+    if (!['codex', 'claude'].includes(input.analysis)) throw Error('Choose Codex or Claude in Settings.');
+    input = {...input, engine: 'local', detail: 'balanced', modes: [], prompts: [],
+      goal: '', instructions: '', start: '', end: '', output: {type: 'chat'}};
+  }
+  if(!isShortForm&&(!Array.isArray(input.modes)||!input.modes.length||input.modes.some(x=>!MODES.some(m=>m.id===x)))) throw Error('Choose at least one output.');
   if(!['local','gemini'].includes(input.engine)) throw Error('Choose a processing engine.');
   const prompts=input.prompts??[];
   if(!Array.isArray(prompts)||prompts.length>4||prompts.some(p=>!p||typeof p.text!=='string'||p.text.length>8000||typeof p.name!=='string'||p.name.length>120)) throw Error('Use up to four prompts, each under 8,000 characters.');
@@ -54,14 +59,24 @@ export function validateRun(input) {
   function time(value) {if(value===''||value==null)return null; if(typeof value!=='string'||!/^\d{1,3}(?::[0-5]\d){0,2}$/.test(value))throw Error('Use seconds, MM:SS, or HH:MM:SS for focus times.'); return value.split(':').reduce((n,p)=>n*60+Number(p),0);}
   const start=time(input.start),end=time(input.end);
   if(end!==null&&end<=(start??0))throw Error('The end time must be after the start time.');
-  const modes=MODES.map(m=>m.id).filter(m=>input.modes.includes(m));
-  return {url:`https://www.youtube.com/watch?v=${id}`,videoId:id,modes,engine:input.engine,analysis,model,effort,
+  const modes=isShortForm?[SHORT_FORM_MODE.id]:MODES.map(m=>m.id).filter(m=>input.modes.includes(m));
+  return {...source,...(isShortForm?{kind:'short-form'}:{}),modes,engine:input.engine,analysis,model,effort,
     prompts:prompts.map(p=>({name:p.name,text:p.text})),instructions,goal,
     output:output.type==='obsidian'?{type:'obsidian',folder:output.folder}:{type:'chat'},
     start:input.start||'',end:input.end||'',detail:['transcript','efficient','balanced'].includes(input.detail)?input.detail:'balanced'};
 }
 
+function youtubeSource(url) {
+  let u; try {u=new URL(url);} catch {throw Error('Paste a valid YouTube video link.');}
+  const host=u.hostname.toLowerCase();
+  if(u.protocol!=='https:' || u.username || u.password || u.port || !['youtube.com','www.youtube.com','m.youtube.com','youtu.be'].includes(host)) throw Error('Use an HTTPS YouTube or youtu.be video link.');
+  const id=host==='youtu.be'?u.pathname.slice(1):u.pathname==='/watch'?u.searchParams.get('v'):u.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)$/)?.[1];
+  if(!/^[\w-]{11}$/.test(id||'')) throw Error('That link does not contain a valid YouTube video ID.');
+  return {url: `https://www.youtube.com/watch?v=${id}`, videoId: id};
+}
+
 export function buildPrompt(run) {
+  if (run.kind === 'short-form') return shortFormPrompt(run.url);
   const modes=run.modes.map(id=>MODES.find(m=>m.id===id)).filter(Boolean);
   const extra=[...(run.prompts||[]).map(p=>`${p.name}: ${p.text}`),run.instructions].filter(Boolean);
   const destination=run.output?.type==='obsidian'
@@ -116,7 +131,7 @@ export function reportMetadata(report) {
 // Fenced code is left untouched so a SKILL.md block stays exactly as written.
 export function linkTimestamps(markdown,url) {
   const source=String(markdown??'');
-  if(!url)return source;
+  if(!url?.startsWith('https://www.youtube.com/watch?v='))return source;
   let fence=null;
   return source.split('\n').map(line=>{
     const marker=line.match(/^\s*(`{3,}|~{3,})/)?.[1];
