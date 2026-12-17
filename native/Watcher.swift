@@ -219,7 +219,7 @@ final class WatcherApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         urlSchemeTask.didReceive(data); urlSchemeTask.didFinish()
     }
     func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
-    func openExternal(_ url: URL) { if ["https", "http"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) } }
+    func openExternal(_ url: URL) { if ["https", "http"].contains(url.scheme ?? "") || (url.scheme == "obsidian" && url.host == "open") { NSWorkspace.shared.open(url) } }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         if navigationAction.shouldPerformDownload { decisionHandler(.download) }

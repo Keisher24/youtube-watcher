@@ -47,10 +47,12 @@ test('regeneration switches providers, preserves both answers, and shares frames
   };
   const first=(await app.dispatch('/api/runs','POST',input)).body;
   assert.equal((await wait(first.id)).content,'Answer from codex');
-  const regen=await app.dispatch(`/api/runs/${first.id}/regenerate`,'POST',{analysis:'claude',evidenceId:'malicious'});
+  const regen=await app.dispatch(`/api/runs/${first.id}/regenerate`,'POST',{analysis:'claude',model:'claude-sonnet-5-5',effort:'high',evidenceId:'malicious'});
   assert.equal(regen.status,201);
   const second=await wait(regen.body.id);
   assert.equal(second.content,'Answer from claude');
+  assert.equal(second.model, 'claude-sonnet-5-5');
+  assert.equal(second.effort, 'high');
   assert.equal(second.evidenceId,first.id);
   assert.equal(extractions,1);
   assert.equal((await wait(first.id)).content,'Answer from codex');

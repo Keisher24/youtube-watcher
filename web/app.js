@@ -1,117 +1,741 @@
-const $=(s,root=document)=>root.querySelector(s), $$=(s,root=document)=>[...root.querySelectorAll(s)];
-const native=window.webkit?.messageHandlers?.watcher;
-const token=location.hash.slice(1);if(!native)history.replaceState(null,'',location.pathname);
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let state={page:'create',modes:[],prompts:[],runs:[],status:{},selectedModes:new Set(['summary']),selectedPrompts:new Set(['p1']),providers:[],setup:{status:'idle'},draft:{url:'',instructions:'',engine:'local',analysis:'claude',model:'',start:'',end:'',detail:'balanced'},run:null,tab:'output',busy:false},editing=null,toastTimer,polling=false;
-function toast(text){$('#toast').textContent=text;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),3500);}
-async function rawApi(url,options={}){if(native){return await native.postMessage({route:'/api'+url,method:options.method||'GET',...(options.body?{body:JSON.parse(options.body)}:{})});}const res=await fetch('/api'+url,{...options,headers:{'Content-Type':'application/json','X-Watcher-Token':token,...options.headers}});const text=await res.text();return{status:res.status,body:res.headers.get('content-type')?.startsWith('application/json')?JSON.parse(text):text};}
-async function api(url,options={}){const res=await rawApi(url,options);if(res.status>=400)throw Error(res.body.error||'The request failed.');return res.body;}
-async function copyText(text){if(native){await native.postMessage({action:'copy',text});}else await navigator.clipboard.writeText(text);}
-async function pasteText(){if(native){return await native.postMessage({action:'paste'});}return await navigator.clipboard.readText();}
-function saveDraft(){const form=$('#createForm');if(form){for(const key of Object.keys(state.draft)){const el=$(`[name="${key}"]`,form);if(el)state.draft[key]=el.value;}}try{localStorage.setItem('watcher-draft',JSON.stringify({...state.draft,selectedModes:[...state.selectedModes],selectedPrompts:[...state.selectedPrompts]}));}catch{}}
-function relative(date){const delta=Math.max(0,Date.now()-new Date(date));return delta<60000?'Just now':delta<3600000?`${Math.floor(delta/60000)} min ago`:new Date(date).toLocaleDateString(undefined,{month:'short',day:'numeric'});}
-function modeNames(ids){return ids.map(id=>state.modes.find(m=>m.id===id)?.name||id).join(' + ');}
-function sidebar(){const runs=[...state.runs].reverse();$('#libraryCount').textContent=runs.length;$('#recentRuns').innerHTML=runs.slice(0,5).map(r=>`<button class="recent-item" data-run="${r.id}"><i class="recent-dot"></i><span>${esc(modeNames(r.modes))}<small>${esc(relative(r.createdAt))} · ${esc(r.status)}</small></span></button>`).join('')||'<p class="quiet">Your next good idea<br>starts with a video.</p>';$$('[data-run]',$('#recentRuns')).forEach(el=>el.onclick=()=>openRun(el.dataset.run));}
-function navigate(page){saveDraft();state.page=page;state.run=null;$$('[data-page]').forEach(el=>el.classList.toggle('active',el.dataset.page===page));$('#pageName').textContent=({create:'Create',library:'My library',prompts:'Prompt studio',settings:'Settings'})[page];render();}
-function render(){if(state.page==='create')renderCreate();else if(state.page==='library')renderLibrary();else if(state.page==='prompts')renderPrompts();else if(state.page==='settings')renderSettings();else if(state.page==='result')renderResult();sidebar();}
-function providerReady(id){return id==='none'||state.providers.some(p=>p.id===id&&p.available);}
-function providerName(id){return state.providers.find(p=>p.id===id)?.name||({codex:'Codex',claude:'Claude Code',none:'Evidence only'})[id]||id;}
-function preferredProvider(){return providerReady(state.defaultAnalysis)?state.defaultAnalysis:state.providers.find(p=>p.id!=='none'&&p.available)?.id||'none';}
-function renderCreate(){const d=state.draft;$('#page').innerHTML=`
-  <section class="hero"><span class="eyebrow">LESS WATCHING. MORE UNDERSTANDING.</span><h1>A good video.<br>A <em>head start</em> on what’s next.</h1><p>Turn what you watch into what you know.<br>One link. Your prompts. Something you can use.</p><div class="hero-symbol" aria-hidden="true">✧</div></section>
-  ${!state.status.local?.ready?'<div class="notice status-banner">Set up local video processing before your first video. <button type="button" class="text-button" id="goSetup">Open setup →</button></div>':''}
-  <form id="createForm" class="workspace-grid"><div class="stack">
-    <section class="panel"><div class="section-heading"><span class="step">01</span><h2>Start with a video</h2><span class="optional">YouTube</span></div><div class="url-field"><span aria-hidden="true">↗</span><input type="url" required name="url" id="videoUrl" aria-label="YouTube video URL" placeholder="Paste a YouTube video link…" value="${esc(d.url)}"><button type="button" id="pasteUrl">Paste</button></div><div class="field-note"><span>Podcasts, lectures, tutorials, and everything in between.</span><span>https://</span></div>
-    <details class="focus-controls"><summary>Focus on a section & processing detail</summary><div class="focus-fields"><label>Start time<input name="start" placeholder="00:00" value="${esc(d.start)}"></label><label>End time<input name="end" placeholder="End of video" value="${esc(d.end)}"></label><label class="wide">Local evidence detail<select name="detail"><option value="balanced" ${d.detail==='balanced'?'selected':''}>Balanced · transcript + up to 100 frames</option><option value="efficient" ${d.detail==='efficient'?'selected':''}>Efficient · transcript + up to 50 frames</option><option value="transcript" ${d.detail==='transcript'?'selected':''}>Transcript only · skip frames</option></select></label></div></details></section>
-    <section class="panel"><div class="section-heading"><span class="step">02</span><h2>What do you want to take away?</h2><button type="button" class="text-button" id="allModes">${state.selectedModes.size===state.modes.length?'Clear all':'Mix them all'}</button></div><p class="section-sub">Choose one, or combine a few. You’re in control.</p><div class="modes">${state.modes.map(m=>`<button type="button" class="mode ${state.selectedModes.has(m.id)?'selected':''}" data-mode="${m.id}" aria-pressed="${state.selectedModes.has(m.id)}"><span class="check" aria-hidden="true">✓</span><span class="mode-icon">${m.icon}</span><b>${esc(m.name)}</b><small>${esc(m.description)}</small></button>`).join('')}</div></section>
-    <section class="panel"><div class="section-heading"><span class="step">03</span><h2>Add your way of thinking</h2><button type="button" class="text-button" id="allPrompts">${state.selectedPrompts.size===4?'Clear all':'Select all prompts'}</button></div><p class="section-sub">Pick your prompts. Edit them. Mix them together.</p><div class="prompt-grid">${state.prompts.map((p,i)=>`<div class="prompt-card ${state.selectedPrompts.has(p.id)?'selected':''}" data-prompt-card="${p.id}"><input type="checkbox" id="check-${p.id}" data-prompt="${p.id}" ${state.selectedPrompts.has(p.id)?'checked':''} aria-label="Use prompt ${i+1}: ${esc(p.name)}"><div><h3><small>0${i+1}</small>${esc(p.name)}</h3><p>${esc(p.text)}</p></div><button class="edit-prompt" data-edit="${p.id}" type="button" aria-label="Edit prompt ${i+1}">↗</button></div>`).join('')}</div><label class="notes-label" for="instructions">Anything else on your mind?<small>Optional</small></label><textarea id="instructions" name="instructions" rows="3" maxlength="16000" placeholder="For example: explain it like I’m new to the topic, focus on the examples, or turn it into a checklist…">${esc(d.instructions)}</textarea></section>
-  </div><aside class="panel run-panel"><div class="run-eyebrow">YOUR WORKSPACE<span>READY TO CREATE</span></div><div class="preview-art" aria-hidden="true">${'<i></i>'.repeat(13)}</div><h3>Make it click.</h3><p>A little less information overload.<br>A little more “I get it now.”</p><hr class="preview-separator"><div class="preview-row"><span>Output styles</span><b id="selectedModeNames"></b></div><div class="preview-row"><span>Prompts selected</span><b id="selectedPromptCount"></b></div><div class="preview-row"><span>Saved as</span><b>A reusable workspace</b></div><label class="engine-label" for="engine">Processing engine</label><select name="engine" id="engine"><option value="local" ${d.engine==='local'?'selected':''}>Local · captions / WhisperX</option><option value="gemini" ${d.engine==='gemini'?'selected':''}>Gemini · finished AI outputs</option></select><label class="analysis-label" for="analysis">Turn evidence into outputs</label><select name="analysis" id="analysis"><option value="codex" ${d.analysis==='codex'?'selected':''}>Codex · use my own sign-in</option><option value="claude" ${d.analysis==='claude'?'selected':''}>Claude Code · use my own sign-in</option><option value="none" ${d.analysis==='none'?'selected':''}>Evidence only · use another LLM manually</option></select><label class="analysis-label" for="model">Model <small>Optional</small></label><input id="model" name="model" maxlength="120" value="${esc(d.model||'')}" placeholder="Provider default"><p class="engine-info" id="engineInfo"></p><button class="button primary run-button" type="submit" ${state.busy||(d.engine==='local'&&(!state.status.local?.ready||!providerReady(d.analysis)))?'disabled':''}><span>${state.busy?'Creating workspace…':'Create workspace'}</span><span class="button-arrow">↗</span></button><div class="keyboard-hint">or press ⌘ Enter</div><div class="privacy-line"><span>♧</span><span>Saved on this Mac. Local transcription stays on this Mac. Selected AI analysis sends the transcript and frames to that provider through your own signed-in CLI.</span></div></aside>
-  </form><div class="footer-note"><span>✧</span> Built for curiosity. Made to be useful.</div>`;
-  if($('#goSetup'))$('#goSetup').onclick=()=>navigate('settings');
-  $('#createForm').onsubmit=submitRun;
-  $('#createForm').oninput=()=>{saveDraft();updatePreview();};
-  $$('[data-mode]').forEach(el=>el.onclick=()=>{saveDraft();const id=el.dataset.mode;state.selectedModes.has(id)?state.selectedModes.delete(id):state.selectedModes.add(id);renderCreate();saveDraft();});
-  $('#allModes').onclick=()=>{saveDraft();state.selectedModes=state.selectedModes.size===state.modes.length?new Set():new Set(state.modes.map(m=>m.id));renderCreate();saveDraft();};
-  $('#allPrompts').onclick=()=>{saveDraft();state.selectedPrompts=state.selectedPrompts.size===4?new Set():new Set(state.prompts.map(p=>p.id));renderCreate();saveDraft();};
-  $$('[data-prompt-card]').forEach(card=>card.onclick=e=>{if(e.target.closest('[data-edit]')||e.target.matches('input'))return;$('input',card).click();});
-  $$('[data-prompt]').forEach(el=>el.onchange=()=>{el.checked?state.selectedPrompts.add(el.dataset.prompt):state.selectedPrompts.delete(el.dataset.prompt);el.closest('.prompt-card').classList.toggle('selected',el.checked);saveDraft();updatePreview();});
-  bindEdits();$('#engine').onchange=()=>{saveDraft();updatePreview();};$('#analysis').onchange=()=>{saveDraft();updatePreview();};
-  $('#pasteUrl').onclick=async()=>{try{$('#videoUrl').value=await pasteText();saveDraft();}catch{toast('Click the link field and press ⌘ V to paste.');$('#videoUrl').focus();}};
-  updatePreview();
-}
-function updatePreview(){if(!$('#selectedModeNames'))return;$('.run-button').disabled=state.busy||(state.draft.engine==='local'&&(!state.status.local?.ready||!providerReady(state.draft.analysis)));$('#analysis').disabled=state.draft.engine==='gemini';$('#model').disabled=state.draft.analysis==='none'||state.draft.engine==='gemini';$('#selectedModeNames').textContent=state.selectedModes.size?modeNames([...state.selectedModes]):'Choose an output';$('#selectedPromptCount').textContent=`${state.selectedPrompts.size} of 4`;
-  $('#engineInfo').textContent=state.draft.engine==='gemini'?'Optional Gemini processing. Requires your own key and provider availability. No automatic fallback.':state.draft.analysis==='none'?'Transcript and frames are extracted locally. Export the evidence and applied prompt to use with another LLM.':!providerReady(state.draft.analysis)?`${state.providers.find(p=>p.id===state.draft.analysis)?.message||`${providerName(state.draft.analysis)} is not installed. Open Settings for installation and sign-in instructions.`}`:`Captions first, then local WhisperX. Your installed ${providerName(state.draft.analysis)} CLI analyzes the transcript and frames using your own sign-in. Account and model limits apply.`;
-}
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const native = window.webkit?.messageHandlers?.watcher;
+const token = location.hash.slice(1);
+if (!native) history.replaceState(null, '', location.pathname);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
 
-async function submitRun(e){e?.preventDefault();if(state.busy)return;saveDraft();if(!state.selectedModes.size){toast('Choose at least one output style.');return;}state.busy=true;renderCreate();try{const run=await api('/runs',{method:'POST',body:JSON.stringify({...state.draft,modes:[...state.selectedModes],prompts:state.prompts.filter(p=>state.selectedPrompts.has(p.id)).map(({name,text})=>({name,text}))})});state.runs.push(run);await openRun(run.id);}catch(e){toast(e.message);}finally{state.busy=false;if(state.page==='create')renderCreate();}}
-function renderLibrary(){const filter=state.libraryFilter||'',status=state.libraryStatus||'all';$('#page').innerHTML=`<div class="page-title"><div><span class="eyebrow">YOUR THINKING, COLLECTED</span><h1>My library</h1><p>Good ideas deserve a place to come back to.</p></div><button class="button primary" id="libraryNew">＋ New workspace</button></div><div class="library-toolbar"><input id="librarySearch" type="search" aria-label="Search workspaces" placeholder="Search by video, output, or prompt…" value="${esc(filter)}"><select id="libraryStatus" aria-label="Filter by status">${['all','completed','running','queued','failed','cancelled','interrupted'].map(s=>`<option value="${s}" ${s===status?'selected':''}>${s==='all'?'All workspaces':s[0].toUpperCase()+s.slice(1)}</option>`).join('')}</select></div><div id="libraryResults"></div>`;$('#libraryNew').onclick=()=>navigate('create');$('#librarySearch').oninput=e=>{state.libraryFilter=e.target.value;libraryResults();};$('#libraryStatus').onchange=e=>{state.libraryStatus=e.target.value;libraryResults();};libraryResults();}
-function libraryResults(){const runs=[...state.runs].reverse().filter(r=>(state.libraryStatus==='all'||!state.libraryStatus||r.status===state.libraryStatus)&&`${r.videoId} ${modeNames(r.modes)} ${r.prompts.map(p=>p.name).join(' ')}`.toLowerCase().includes((state.libraryFilter||'').toLowerCase()));$('#libraryResults').innerHTML=runs.length?`<div class="library-list">${runs.map(r=>`<button class="run-card" data-run="${r.id}"><div class="card-art">${state.modes.find(m=>m.id===r.modes[0])?.icon||'✧'}</div><div class="card-body"><span class="badge ${r.status}">${r.status}</span><h3>${esc(modeNames(r.modes))}</h3><p>${esc(r.videoId)} · ${esc(relative(r.createdAt))}</p><div class="card-tags">${r.engine==='gemini'?'Gemini outputs':r.analysis!=='none'&&r.analysis?`Local + ${esc(providerName(r.analysis))}`:'Local evidence'} · ${r.prompts.length} prompts</div></div></button>`).join('')}</div>`:`<div class="empty"><div class="empty-icon">▤</div><h2>${state.runs.length?'No matching workspaces.':'A home for your next good idea.'}</h2><p>${state.runs.length?'Try another search or status filter.':'Add a video, choose your prompts, and your work will appear here.'}</p><button class="button secondary" id="emptyNew">Create a workspace ↗</button></div>`;$$('[data-run]',$('#libraryResults')).forEach(el=>el.onclick=()=>openRun(el.dataset.run));if($('#emptyNew'))$('#emptyNew').onclick=()=>navigate('create');}
-function renderPrompts(){$('#page').innerHTML=`<div class="page-title"><div><span class="eyebrow">BETTER QUESTIONS. BETTER TAKEAWAYS.</span><h1>Prompt studio</h1><p>Your four go-to ways of thinking. Edit once, reuse with any video.</p></div></div><div class="prompt-studio-grid">${state.prompts.map((p,i)=>`<article class="panel studio-card"><span class="eyebrow">PROMPT 0${i+1}</span><h2>${esc(p.name)}</h2><p>${esc(p.text)}</p><button class="text-button" data-edit="${p.id}">Edit this prompt ↗</button></article>`).join('')}</div><p class="muted-note">Select any combination when creating a workspace. Each run keeps a snapshot of the prompts you used.</p>`;bindEdits();}
-function bindEdits(){$$('[data-edit]').forEach(el=>el.onclick=e=>{e.stopPropagation();saveDraft();editing=el.dataset.edit;const p=state.prompts.find(p=>p.id===editing);$('#promptName').value=p.name;$('#promptText').value=p.text;$('#promptDialog').showModal();});}
-async function saveSettings(prompts=state.prompts,defaultEngine=state.defaultEngine,defaultAnalysis=state.defaultAnalysis){const settings=await api('/settings',{method:'PUT',body:JSON.stringify({prompts,defaultEngine,defaultAnalysis})});state.prompts=settings.prompts;state.defaultEngine=settings.defaultEngine;state.defaultAnalysis=settings.defaultAnalysis;}
-function renderSettings(){const s=state.status,local=s.local||{},setup=state.setup||{},installing=setup.status==='running';$('#page').innerHTML=`
-<div class="page-title"><div><span class="eyebrow">READY ON YOUR OWN MAC</span><h1>Setup & settings</h1><p>Install once. Use your own model provider. Get answers in YT Watcher.</p></div><button class="button secondary" id="refreshSetup">Refresh checks</button></div>
-<section class="panel settings-panel setup-panel"><div class="section-heading"><span class="step">01</span><h2>Local video processing</h2><span class="tool-pill ${local.ready?'':'missing'}">${local.platformError?'Unsupported Mac':local.ready?'Ready':'Setup required'}</span></div><p class="muted-note">Native captions are tried first. WhisperX transcribes videos without captions on this computer. Gemini and cloud transcription are never used as a fallback.</p><div class="readiness">${Object.entries(s.tools||{}).map(([name,ready])=>`<span class="tool-pill ${ready?'':'missing'}">${esc(name)} · ${ready?'ready':'missing'}</span>`).join('')}<span class="tool-pill ${local.whisperxReady?'':'missing'}">WhisperX · ${local.whisperxReady?'ready':'not installed'}</span></div>
-<p class="muted-note">One-time setup downloads about 1.5 GB of packages and models. Allow 3 GB free disk and 8 GB RAM. On macOS, missing tools are installed using your existing Homebrew. Nothing installs until you confirm below.</p>
-${local.platformError?`<div class="error-box">${esc(local.platformError)}</div>`:!local.ready||installing?`<label class="setup-consent"><input type="checkbox" id="setupConsent" ${installing?'disabled':''}> Install the required local packages and WhisperX model on this computer.</label><button class="button primary" id="installLocal" ${installing?'disabled':''}>${installing?'Installing local processing…':'Install local processing'}</button>`:'<p class="muted-note">Your local transcription environment is ready. No further downloads are needed.</p>'}
-${installing?'<button class="button secondary danger" id="cancelSetup">Cancel setup</button>':''}<p class="muted-note" id="setupStage" role="status">${esc(setup.stage||'')}</p>${setup.error?`<div class="error-box">${esc(setup.error)}</div>`:''}<details class="setup-log"><summary>Installation log</summary><pre id="setupLog">${esc((setup.logs||[]).join('\n')||'No installation has been started.')}</pre></details></section>
-<section class="panel settings-panel provider-panel"><div class="section-heading"><span class="step">02</span><h2>Your AI provider</h2></div><p class="muted-note">Desktop chat apps alone are not a connection. Install the matching command-line tool and sign in through its official flow. YT Watcher never asks for or stores your provider password, subscription token, or account credentials.</p>
-${state.providers.filter(p=>p.id!=='none').map(p=>`<div class="settings-row"><div><h3>${esc(p.name)}</h3><p>${p.id==='codex'?'Sign in to your own ChatGPT account through the official Codex CLI.':'Runs your installed official Claude Code CLI. Sign in through Claude Code using an account supported by Anthropic; its usage and billing rules apply.'}</p><div class="command-row"><code>${p.id==='codex'?'npm install -g @openai/codex':'brew install --cask claude-code'}</code><button class="text-button" data-copy-command="${p.id==='codex'?'npm install -g @openai/codex':'brew install --cask claude-code'}">Copy install command</button></div><div class="command-row"><code>${p.id==='codex'?'codex login':'claude auth login'}</code><button class="text-button" data-copy-command="${p.id==='codex'?'codex login':'claude auth login'}">Copy sign-in command</button></div><a class="text-button" href="${p.id==='codex'?'https://developers.openai.com/codex/cli/':'https://code.claude.com/docs/en/overview'}" target="_blank" rel="noopener noreferrer">Official setup instructions ↗</a></div><span class="tool-pill ${p.available?'':'missing'}">${esc(({connected:'Connected',missing:'CLI missing','sign-in':'Sign-in required',expired:'Sign-in expired',unknown:'Status unavailable'})[p.connection]||'Checking…')}</span></div>`).join('')}
-<div class="settings-row"><div><h3>Default analysis provider</h3><p>You can choose a different provider or model for each video.</p></div><select id="defaultAnalysis">${state.providers.map(p=>`<option value="${p.id}" ${p.id===state.defaultAnalysis?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div>
-<div class="settings-row"><div><h3>Default video processing</h3><p>Local processing is recommended. Gemini is optional and may be unavailable.</p></div><select id="defaultEngine"><option value="local" ${state.defaultEngine==='local'?'selected':''}>Local · WhisperX</option><option value="gemini" ${state.defaultEngine==='gemini'?'selected':''}>Gemini · optional</option></select></div></section>
-<div class="notice settings-panel">Your history and local evidence stay on this computer. AI analysis sends the prepared transcript and sampled frames to your selected provider. Sign in to either or both CLIs, then refresh checks. Switching providers keeps both sign-ins. Connected reflects CLI status. Model access and usage are checked when generating.</div>`;
-  $('#refreshSetup').onclick=refreshSetup;
-  if($('#installLocal'))$('#installLocal').onclick=async()=>{if(!$('#setupConsent').checked){toast('Confirm the local package and model downloads first.');return;}try{state.setup=await api('/setup',{method:'POST',body:JSON.stringify({consent:true})});renderSettings();}catch(e){toast(e.message);}};
-  if($('#cancelSetup'))$('#cancelSetup').onclick=async()=>{try{await api('/setup/cancel',{method:'POST',body:'{}'});toast('Stopping setup…');}catch(e){toast(e.message);}};
-  $$('[data-copy-command]').forEach(el=>el.onclick=async()=>{try{await copyText(el.dataset.copyCommand);toast('Command copied.');}catch(e){toast(e.message);}});
-  $('#defaultEngine').onchange=async e=>{try{await saveSettings(state.prompts,e.target.value);state.draft.engine=state.defaultEngine;saveDraft();toast('Default engine updated.');}catch(error){toast(error.message);}};
-  $('#defaultAnalysis').onchange=async e=>{try{await saveSettings(state.prompts,state.defaultEngine,e.target.value);state.draft.analysis=state.defaultAnalysis;saveDraft();toast('Default provider updated.');}catch(error){toast(error.message);}};
+function applyTheme(name) {
+  document.documentElement.dataset.theme = name;
+  $$('button[data-theme]').forEach(button => {
+    button.setAttribute('aria-pressed', button.dataset.theme === name);
+  });
 }
-async function refreshSetup(){try{const data=await api('/setup');Object.assign(state,data);if(state.page==='settings')renderSettings();else if(state.page==='create')renderCreate();toast('Setup checks refreshed.');}catch(e){toast(e.message);}}
+let theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+try { theme = localStorage.getItem('watcher-theme') || theme; } catch {}
+applyTheme(theme);
+$$('button[data-theme]').forEach(button => button.onclick = () => {
+  applyTheme(button.dataset.theme);
+  try { localStorage.setItem('watcher-theme', button.dataset.theme); } catch {}
+});
 
-async function openRun(id){saveDraft();try{state.run=await api(`/runs/${id}`);state.page='result';state.tab='output';$('#pageName').textContent='Workspace';$$('[data-page]').forEach(el=>el.classList.remove('active'));renderResult();sidebar();}catch(e){toast(e.message);}}
-function safeInline(s){let t=esc(s);t=t.replace(/`([^`]+)`/g,'<code>$1</code>');t=t.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');t=t.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,'<a href="$2" target="_blank" rel="noopener noreferrer">$1 ↗</a>');return t;}
-function markdown(source){const lines=String(source).split('\n');let html='',inCode=false,code='',list=null;const closeList=()=>{if(list){html+=`</${list}>`;list=null;}};for(const line of lines){if(/^```/.test(line)){closeList();if(inCode){html+=`<pre><code>${esc(code)}</code></pre>`;code='';}inCode=!inCode;continue;}if(inCode){code+=line+'\n';continue;}const heading=line.match(/^(#{1,4})\s+(.+)/),item=line.match(/^\s*([-*]|\d+\.)\s+(.+)/);if(heading){closeList();html+=`<h${heading[1].length}>${safeInline(heading[2])}</h${heading[1].length}>`;}else if(item){const type=/\d/.test(item[1])?'ol':'ul';if(list!==type){closeList();html+=`<${type}>`;list=type;}html+=`<li>${safeInline(item[2])}</li>`;}else{closeList();if(/^---+$/.test(line))html+='<hr>';else if(line.startsWith('>'))html+=`<blockquote>${safeInline(line.slice(1))}</blockquote>`;else if(line.trim())html+=`<p>${safeInline(line)}</p>`;}}closeList();if(inCode)html+=`<pre>${esc(code)}</pre>`;return html;}
-function renderResult(){const r=state.run;if(!r)return;const pending=['queued','running'].includes(r.status);$('#page').innerHTML=`<button class="back-link" id="backLibrary">← Back to library</button><section class="result-head"><span class="badge ${r.status}">${r.status}</span><h1>${esc(modeNames(r.modes))}</h1><div class="result-meta"><span>${esc(r.videoId)}</span><span>${new Date(r.createdAt).toLocaleString()}</span><span>${r.engine==='gemini'?'Gemini video analysis':r.analysis&&r.analysis!=='none'?`Local processing + ${esc(providerName(r.analysis))}`:'Local video evidence'}</span></div><div class="result-toolbar" id="resultToolbar"></div></section><div id="runStatus">${pending?progressMarkup(r):r.error?`<div class="error-box">${esc(r.error)}</div>`:''}</div>${r.engine==='local'&&!['codex','claude'].includes(r.analysis)?'<div class="notice">Local evidence workspace: the transcript and frames are extracted on your Mac. Selected output styles and prompts are saved here, but have not been processed by an AI model. Choose a provider and regenerate to use this evidence.</div>':''}<div class="result-tabs"><button data-tab="output" class="${state.tab==='output'?'active':''}">${r.engine==='local'&&!['codex','claude'].includes(r.analysis)?'Evidence':'Your outputs'}</button><button data-tab="prompts" class="${state.tab==='prompts'?'active':''}">Applied prompts</button><button data-tab="frames" class="${state.tab==='frames'?'active':''}">Frames</button><button data-tab="source" class="${state.tab==='source'?'active':''}">Raw report</button></div><div id="resultBody"></div>`;
-  $('#backLibrary').onclick=()=>navigate('library');$('#resultToolbar').innerHTML=`<button class="button secondary" id="openSource">Open video ↗</button>${r.content||r.report?'<button class="button secondary" id="copyOutput">Copy output</button><button class="button secondary" id="exportOutput">↓ Export Markdown</button>':''}${pending?'<button class="button secondary danger" id="cancelRun">Cancel run</button>':'<button class="button secondary" id="reuseRun">Reuse setup</button><button class="button secondary danger" id="deleteRun">Delete</button>'}`;
-  $('#openSource').onclick=()=>window.open(r.url,'_blank','noopener,noreferrer');
-  if($('#copyOutput'))$('#copyOutput').onclick=async()=>{try{await copyText(r.content||r.report);toast('Output copied.');}catch{toast('Clipboard is unavailable in this window. Export Markdown instead.');}};
-  if($('#exportOutput'))$('#exportOutput').onclick=async()=>{try{const res=await rawApi(`/runs/${r.id}/export`);if(res.status!==200)throw Error('Could not export this run.');if(native){await native.postMessage({action:'export',text:res.body,filename:`yt-watcher-${r.videoId}.md`});}else{const blob=new Blob([res.body],{type:'text/markdown'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`yt-watcher-${r.videoId}.md`;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}}catch(e){toast(e.message);}};
-  if($('#cancelRun'))$('#cancelRun').onclick=async()=>{try{state.run=await api(`/runs/${r.id}/cancel`,{method:'POST',body:'{}'});renderResult();await refreshRuns();}catch(e){toast(e.message);}};
-  if(!pending && r.engine==='local' && r.report && (r.evidenceReady||r.status==='completed'||r.stage==='Processing stopped.')){
-    const form=document.createElement('form');
-    form.className='result-toolbar';
-    form.innerHTML='<label for="regenerateProvider">Regenerate with</label> <select id="regenerateProvider" name="analysis"><option value="codex">Codex</option><option value="claude">Claude Code</option></select> <button class="button secondary" type="submit">Regenerate from saved evidence</button>';
-    $('#resultToolbar').after(form);
-    form.elements.analysis.value=r.analysis==='codex'?'claude':r.analysis==='claude'?'codex':preferredProvider()==='claude'?'claude':'codex';
-    form.onsubmit=async event=>{
-      event.preventDefault();
-      const button=form.querySelector('button');
-      button.disabled=true;
-      try{
-        const next=await api(`/runs/${r.id}/regenerate`,{method:'POST',body:JSON.stringify({analysis:form.elements.analysis.value})});
-        await refreshRuns();
-        if(state.run?.id===r.id)await openRun(next.id);
-      }catch(error){toast(error.message);}
-      finally{button.disabled=false;}
-    };
+const PROVIDERS = ['codex', 'claude'];
+const LABEL = {codex: 'Codex', claude: 'Claude', none: 'No AI'};
+const MODELS = {
+  codex: {
+    'gpt-6.3-astra': 'GPT-6.3 Astra',
+    'gpt-6.2-astra': 'GPT-6.2 Astra',
+    'gpt-6.2-sol': 'GPT-6.2 Sol',
+    'gpt-6.1-terra': 'GPT-6.1 Terra',
+    'gpt-6.1-sol': 'GPT-6.1 Sol',
+    'gpt-6-astra': 'GPT-6 Astra',
+    'gpt-6-sol': 'GPT-6 Sol'
+  },
+  claude: {
+    'claude-sonnet-5-5': 'Sonnet 5.5',
+    'claude-opus-5-5': 'Opus 5.5',
+    'claude-fable-5-2': 'Fable 5.2'
   }
-  if($('#reuseRun'))$('#reuseRun').onclick=()=>{state.draft={url:r.url,engine:r.engine,instructions:r.instructions,start:r.start,end:r.end,detail:r.detail,analysis:r.analysis||'none',model:r.model||''};state.selectedModes=new Set(r.modes);state.selectedPrompts=new Set(state.prompts.filter(p=>r.prompts.some(x=>x.name===p.name&&x.text===p.text)).map(p=>p.id));navigate('create');toast('Setup restored. Current saved prompts are shown.');};
-  if($('#deleteRun'))$('#deleteRun').onclick=async()=>{if(!confirm('Delete this workspace and its saved evidence?'))return;try{await api(`/runs/${r.id}`,{method:'DELETE'});await refreshRuns();navigate('library');toast('Workspace deleted.');}catch(e){toast(e.message);}};
-  $$('[data-tab]').forEach(el=>el.onclick=()=>{state.tab=el.dataset.tab;$$('[data-tab]').forEach(b=>b.classList.toggle('active',b===el));renderResultBody();});renderResultBody();
+};
+const preferences = {};
+for (const provider of PROVIDERS) {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem('watcher-model-' + provider)); } catch {}
+  const models = MODELS[provider];
+  preferences[provider] = {
+    model: Object.hasOwn(models, saved?.model) ? saved.model : Object.keys(models)[0],
+    effort: saved?.effort === 'high' ? 'high' : 'medium'
+  };
 }
-function progressMarkup(r){return `<div class="progress-card"><div class="spinner" aria-hidden="true"></div><div><h3 id="progressStage">${esc(r.stage)}</h3><p>Keep exploring. You can open another workspace while this runs.<br>Long videos and local transcription can take several minutes.</p></div></div>`;}
-function renderResultBody(){const r=state.run;if(state.tab==='prompts'){$('#resultBody').innerHTML=`<div class="markdown">${markdown('## Output instructions\n'+r.modes.map(id=>state.modes.find(m=>m.id===id)).map(m=>`### ${m.name}\n${m.instruction}`).join('\n\n')+'\n\n## Selected prompts\n'+(r.prompts.map(p=>`### ${p.name}\n${p.text}`).join('\n\n')||'No preset prompts selected.')+'\n\n## Additional instructions\n'+(r.instructions||'None.'))}</div>`;return;}
-  if(state.tab==='source'){$('#resultBody').innerHTML=`<pre class="raw-report">${esc(r.report||'No report available yet.')}</pre>`;return;}
-  if(state.tab==='frames'){const frames=[...(r.report||'').matchAll(/- `([^`]+\.(?:jpg|png))` \(t=([^,)]+)/g)];$('#resultBody').innerHTML=frames.length?`<div class="frames-grid">${frames.map((f,i)=>`<figure class="frame"><img src="/api/runs/${r.id}/frame?index=${i}&token=${token}" alt="Video frame at ${esc(f[2])}" loading="lazy"><figcaption>${esc(f[2])} · source video</figcaption></figure>`).join('')}</div>`:`<p class="muted-note">${r.engine==='gemini'?'Gemini watches the video directly. No local frames are extracted.':'No frames have been extracted for this run.'}</p>`;return;}
-  $('#resultBody').innerHTML=r.content?`<article class="markdown">${markdown(r.content)}</article>`:r.report?`<article class="markdown">${markdown(r.report)}</article>`:`<p class="muted-note">${['queued','running'].includes(r.status)?'Your workspace will appear here when processing finishes.':r.status==='cancelled'?'This run was cancelled. Reuse its setup to try again.':'No finished output is available. Reuse this setup to try again.'}</p>`;
+
+function modelPicker(container, provider) {
+  container.replaceChildren();
+  container.hidden = !PROVIDERS.includes(provider);
+  if (container.hidden) return;
+  const choice = preferences[provider];
+  const fields = {model: MODELS[provider], effort: {medium: 'Medium', high: 'High'}};
+  for (const [name, options] of Object.entries(fields)) {
+    const label = document.createElement('label');
+    label.textContent = name === 'model' ? 'Model' : 'Reasoning effort';
+    const select = document.createElement('select');
+    select.name = name;
+    for (const [value, title] of Object.entries(options)) select.add(new Option(title, value));
+    select.value = choice[name];
+    select.onchange = () => {
+      choice[name] = select.value;
+      try { localStorage.setItem('watcher-model-' + provider, JSON.stringify(choice)); } catch {}
+    };
+    label.append(select);
+    container.append(label);
+  }
 }
-async function refreshRuns(){state.runs=await api('/runs');sidebar();}
-async function poll(){if(polling||document.hidden)return;polling=true;try{if(state.setup?.status==='running'){const previous=state.setup.status;Object.assign(state,await api('/setup'));if(state.page==='settings'){if(state.setup.status!==previous)renderSettings();else{if($('#setupStage'))$('#setupStage').textContent=state.setup.stage;if($('#setupLog'))$('#setupLog').textContent=(state.setup.logs||[]).join('\n');}}}
-const before=state.run,oldStates=JSON.stringify(state.runs.map(r=>r.status));await refreshRuns();if(state.page==='result'&&before&&['queued','running'].includes(before.status)){const run=await api(`/runs/${before.id}`);if(state.page==='result'&&state.run?.id===run.id){const changed=state.run.status!==run.status;state.run=run;if(changed)renderResult();else if($('#progressStage'))$('#progressStage').textContent=run.stage;}}else if(state.page==='library'&&oldStates!==JSON.stringify(state.runs.map(r=>r.status)))libraryResults();}catch{}finally{polling=false;}}
-$$('[data-page]').forEach(el=>el.onclick=()=>navigate(el.dataset.page));$('.brand').onclick=e=>{e.preventDefault();navigate('create');};$('#newRun').onclick=()=>{saveDraft();state.draft={url:'',instructions:'',engine:state.defaultEngine,analysis:preferredProvider(),model:'',start:'',end:'',detail:'balanced'};state.selectedModes=new Set(['summary']);state.selectedPrompts=new Set(['p1']);state.page='create';state.run=null;$('#pageName').textContent='Create';$$('[data-page]').forEach(el=>el.classList.toggle('active',el.dataset.page==='create'));render();saveDraft();$('#videoUrl')?.focus();};$('#closeDialog').onclick=()=>$('#promptDialog').close();$('#resetPrompt').onclick=()=>{const defaults=[{name:'Understand the core',text:'Explain the central idea simply. What problem does it solve, and why does it work? Include the most useful timestamps.'},{name:'Break it down',text:'Walk through the methods and examples in order. Explain the reasoning behind each important step and define new terms before using them.'},{name:'Challenge the claims',text:'Separate facts, opinions, and assumptions. Identify missing evidence, limitations, and claims that need independent verification.'},{name:'Put it into practice',text:'Give me concrete next steps, a reusable checklist, and simple exercises or tests to check my understanding.'}];const p=defaults[Number(editing.slice(1))-1];$('#promptName').value=p.name;$('#promptText').value=p.text;};
-$('#promptForm').onsubmit=async e=>{e.preventDefault();try{const prompts=state.prompts.map(p=>p.id===editing?{...p,name:$('#promptName').value.trim(),text:$('#promptText').value}:p);await saveSettings(prompts);$('#promptDialog').close();render();toast('Prompt saved.');}catch(e){toast(e.message);}};
-document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter'&&state.page==='create'&&!$('#promptDialog').open){e.preventDefault();$('#createForm').requestSubmit();}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='n'&&!$('#promptDialog').open){e.preventDefault();$('#newRun').click();}});
-window.addEventListener('beforeunload',saveDraft);
-async function init(){$('#page').innerHTML='<div class="loading">Opening your workspace…</div>';try{const data=await api('/bootstrap');Object.assign(state,data);try{const saved=JSON.parse(localStorage.getItem('watcher-draft'));if(saved){Object.assign(state.draft,saved);state.selectedModes=new Set(saved.selectedModes?.filter(x=>state.modes.some(m=>m.id===x))||['summary']);state.selectedPrompts=new Set(saved.selectedPrompts?.filter(x=>state.prompts.some(p=>p.id===x))||['p1']);}else {state.draft.engine=state.defaultEngine;state.draft.analysis=preferredProvider();}}catch{}if(!state.status.local?.ready)navigate('settings');else render();setInterval(poll,2000);}catch(e){$('#page').innerHTML=`<div class="error-box">${esc(e.message)}<p>Close this window and reopen the YT Watcher app.</p></div>`;}}
+
+const PENDING = ['queued', 'running'];
+const DETAIL = [['balanced', 'Up to 100 frames'], ['efficient', 'Up to 50 frames'], ['transcript', 'Transcript only']];
+
+let state = {
+  page: 'create', modes: [], runs: [], status: {}, providers: [], setup: {status: 'idle'},
+  obsidian: {vault: '', folders: []}, defaultEngine: 'local', defaultAnalysis: 'claude',
+  selectedModes: new Set(['summary']), draft: blankDraft(), run: null, tab: 'notes', busy: false, filter: ''
+};
+let toastTimer, polling = false;
+
+function blankDraft(keep = {}) {
+  return {url: '', goal: '', start: '', end: '', engine: 'local', analysis: 'claude',
+    detail: 'balanced', outputType: 'chat', folder: '', ...keep};
+}
+
+/* ---------- Bridge ---------- */
+function toast(text) {
+  const el = $('#toast');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 3500);
+}
+async function rawApi(url, options = {}) {
+  if (native) return await native.postMessage({route: '/api' + url, method: options.method || 'GET', ...(options.body ? {body: JSON.parse(options.body)} : {})});
+  const res = await fetch('/api' + url, {...options, headers: {'Content-Type': 'application/json', 'X-Watcher-Token': token, ...options.headers}});
+  const text = await res.text();
+  return {status: res.status, body: res.headers.get('content-type')?.startsWith('application/json') ? JSON.parse(text) : text};
+}
+async function api(url, options = {}) {
+  const res = await rawApi(url, options);
+  if (res.status >= 400) throw Error(res.body.error || 'The request failed.');
+  return res.body;
+}
+const post = (url, body = {}) => api(url, {method: 'POST', body: JSON.stringify(body)});
+async function copyText(text) { if (native) await native.postMessage({action: 'copy', text}); else await navigator.clipboard.writeText(text); }
+async function pasteText() { return native ? await native.postMessage({action: 'paste'}) : await navigator.clipboard.readText(); }
+function openExternal(url) { window.open(url, '_blank', 'noopener,noreferrer'); }
+
+/* ---------- Helpers ---------- */
+const provider = id => state.providers.find(p => p.id === id);
+const providerReady = id => id === 'none' || Boolean(provider(id)?.available);
+const preferredProvider = () => providerReady(state.defaultAnalysis) ? state.defaultAnalysis : PROVIDERS.find(providerReady) || state.defaultAnalysis || 'claude';
+const modeName = id => state.modes.find(m => m.id === id)?.name || id;
+const modeNames = ids => ids.map(modeName).join(', ');
+const thumb = id => `https://i.ytimg.com/vi/${encodeURIComponent(id)}/mqdefault.jpg`;
+const hasAI = r => r.engine === 'gemini' || PROVIDERS.includes(r.analysis);
+function titleOf(r) { return r.title || (PENDING.includes(r.status) ? 'Getting video title…' : `YouTube video ${r.videoId}`); }
+function dateOf(value) {
+  const d = new Date(value), now = new Date();
+  return d.toLocaleDateString(undefined, {month: 'short', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() ? {year: 'numeric'} : {})});
+}
+function engineOf(r) {
+  if (r.engine === 'gemini') return 'Gemini';
+  if (!PROVIDERS.includes(r.analysis)) return 'No AI';
+  const model = MODELS[r.analysis][r.model] || r.model;
+  const effort = r.effort && (r.effort === 'high' ? 'High' : 'Medium');
+  return [LABEL[r.analysis], model, effort].filter(Boolean).join(' · ');
+}
+function statusPill(r) {
+  if (PENDING.includes(r.status)) return '<span class="pill warn"><span class="status-dot warn"></span>Working</span>';
+  if (r.status === 'failed') return '<span class="pill bad">Failed</span>';
+  if (r.status === 'cancelled') return '<span class="pill">Cancelled</span>';
+  if (r.status === 'interrupted') return '<span class="pill">Interrupted</span>';
+  if (r.note) return '<span class="pill">In Obsidian</span>';
+  return '';
+}
+function hideBrokenThumbs(root = document) { $$('img.thumb', root).forEach(img => { img.onerror = () => { img.style.visibility = 'hidden'; }; }); }
+function connectionDot(id) {
+  const p = provider(id);
+  return p?.available ? (p.connection === 'connected' ? 'ok' : 'warn') : 'warn';
+}
+
+/* ---------- Navigation ---------- */
+function saveDraft() {
+  const form = $('#createForm');
+  if (form) for (const key of ['url', 'goal', 'start', 'end', 'engine', 'detail', 'folder']) {
+    const el = form.elements[key];
+    if (el) state.draft[key] = el.value;
+  }
+  try { localStorage.setItem('watcher-draft-v2', JSON.stringify({...state.draft, selectedModes: [...state.selectedModes]})); } catch {}
+}
+function navigate(page) {
+  saveDraft();
+  state.page = page;
+  state.run = null;
+  render();
+  $('#page').focus({preventScroll: true});
+  window.scrollTo(0, 0);
+}
+function render() {
+  ({create: renderCreate, library: renderLibrary, settings: renderSettings, result: renderResult})[state.page]?.();
+  $$('[data-page]').forEach(el => el.classList.toggle('active', el.dataset.page === state.page));
+  sidebar();
+}
+function sidebar() {
+  const runs = [...state.runs].reverse();
+  $('#libraryCount').textContent = runs.length || '';
+  $('#recentRuns').innerHTML = runs.slice(0, 12).map(r =>
+    `<button class="recent-item ${state.run?.id === r.id ? 'active' : ''}" data-run="${r.id}" title="${esc(titleOf(r))}">${PENDING.includes(r.status) ? '<span class="dot"></span>' : ''}${esc(titleOf(r))}</button>`
+  ).join('') || '<p class="recent-empty">Nothing yet.</p>';
+  $$('[data-run]', $('#recentRuns')).forEach(el => el.onclick = () => openRun(el.dataset.run));
+}
+
+/* ---------- Create ---------- */
+const iconPaths = {
+  summary: 'M5 6h14M5 12h14M5 18h8',
+  teach: 'M2 8l10-5 10 5-10 5zM6 10v6q6 5 12 0v-6M22 8v8',
+  playbook: 'M4 6l2 2 3-4M12 6h8M4 13l2 2 3-4M12 13h8M4 20h16',
+  skill: 'M7 6l-5 6 5 6M17 6l5 6-5 6M14 3l-4 18',
+  podcast: 'M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v4M9 22h6',
+  trading: 'M3 4v16h18M6 15l5-6 4 3 6-8M16 4h5v5'
+};
+function modeIcon(id) {
+  return `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${iconPaths[id]}"/></svg>`;
+}
+
+function renderCreate() {
+  const d = state.draft, folders = state.obsidian.folders || [];
+  if (d.outputType === 'obsidian' && !folders.includes(d.folder)) d.folder = '';
+  $('#page').innerHTML = `
+  <header class="page-head"><h1>Create video notes</h1></header>
+  ${!state.status.local?.ready ? '<div class="notice warn stack">Local video processing isn’t set up yet. <button type="button" class="link" data-go="settings">Set it up</button></div>' : ''}
+  <form id="createForm" class="create" autocomplete="off">
+    <div>
+      <section class="card">
+        <label class="label" for="videoUrl">YouTube link</label>
+        <div class="url-row">
+          <input id="videoUrl" name="url" type="url" required placeholder="https://www.youtube.com/watch?v=…" value="${esc(d.url)}">
+          <button type="button" class="button" id="pasteUrl">Paste</button>
+        </div>
+        <details class="more" ${d.start || d.end ? 'open' : ''}><summary>Choose a time range</summary>
+          <div class="more-body">
+            <label>Start<input name="start" placeholder="0:00" value="${esc(d.start)}"></label>
+            <label>End<input name="end" placeholder="End of video" value="${esc(d.end)}"></label>
+          </div>
+        </details>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Note formats</h2><span class="hint">Pick one or more</span></div>
+        <div class="modes">${state.modes.map(m => `
+          <button type="button" class="mode" data-mode="${m.id}" aria-pressed="${state.selectedModes.has(m.id)}">
+            <span class="box" aria-hidden="true"></span>${modeIcon(m.id)}<b>${esc(m.name)}</b><small>${esc(m.description)}</small>
+          </button>`).join('')}
+        </div>
+      </section>
+      <section class="card">
+        <div class="field">
+          <label class="label" for="goal">Your goal <small>Recommended</small></label>
+          <input id="goal" name="goal" maxlength="2000" placeholder="e.g. Learn to launch and scale Meta ads for my agency" value="${esc(d.goal)}">
+        </div>
+        <p class="hint" id="visualHint"></p>
+      </section>
+    </div>
+    <aside class="card side">
+      <div class="field">
+        <span class="field-label">AI provider</span>
+        <div class="segmented" role="radiogroup" aria-label="AI provider">${PROVIDERS.map(id => `
+          <button type="button" role="radio" data-provider="${id}" aria-checked="${d.analysis === id}"><span class="status-dot ${connectionDot(id)}"></span>${LABEL[id]}</button>`).join('')}
+        </div>
+        <div class="model-picker" id="newModel"></div>
+        <p class="provider-note" id="providerNote"></p>
+      </div>
+      <div class="field">
+        <span class="field-label">Save to</span>
+        <div class="segmented" role="radiogroup" aria-label="Save to">
+          <button type="button" role="radio" data-output="chat" aria-checked="${d.outputType === 'chat'}">This app</button>
+          <button type="button" role="radio" data-output="obsidian" aria-checked="${d.outputType === 'obsidian'}">Obsidian</button>
+        </div>
+        ${d.outputType !== 'obsidian' ? '' : folders.length
+          ? `<fieldset class="destinations">
+              <legend title="${esc(state.obsidian.vault)}">${esc(state.obsidian.vault.split('/').filter(Boolean).at(-1))}</legend>
+              ${folders.map(f => `<label><input type="radio" name="folder" required value="${esc(f)}" ${f === d.folder ? 'checked' : ''}><span>${esc(f)}</span></label>`).join('')}
+            </fieldset>`
+          : '<p class="provider-note">No folders available. <button type="button" class="link" data-go="settings">Check vault folder</button></p>'}
+      </div>
+      <details class="more"><summary>Advanced</summary>
+        <div class="more-body">
+          <label>Video processing<select name="engine">
+            <option value="local" ${d.engine === 'local' ? 'selected' : ''}>On this Mac (captions or WhisperX)</option>
+            <option value="gemini" ${d.engine === 'gemini' ? 'selected' : ''}>Gemini (needs your key)</option>
+          </select></label>
+          <label>Frames<select name="detail">${DETAIL.map(([v, n]) => `<option value="${v}" ${d.detail === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+          <label class="check-line"><input type="checkbox" id="noAi" ${d.analysis === 'none' ? 'checked' : ''}>Transcript and frames only (no AI)</label>
+        </div>
+      </details>
+      <button class="button primary go" type="submit" id="submitRun">${state.busy ? 'Starting…' : 'Analyze video'}</button>
+      <p class="kbd-hint">⌘ Enter</p>
+    </aside>
+  </form>`;
+
+  const form = $('#createForm');
+  modelPicker($('#newModel'), d.analysis);
+  form.onsubmit = submitRun;
+  form.oninput = () => { saveDraft(); updateCreate(); };
+  form.onchange = () => { saveDraft(); updateCreate(); };
+  $$('[data-go]').forEach(el => el.onclick = () => navigate(el.dataset.go));
+  $$('[data-mode]').forEach(el => el.onclick = () => {
+    const id = el.dataset.mode;
+    state.selectedModes.has(id) ? state.selectedModes.delete(id) : state.selectedModes.add(id);
+    el.setAttribute('aria-pressed', state.selectedModes.has(id));
+    saveDraft(); updateCreate();
+  });
+  $$('[data-provider]').forEach(el => el.onclick = () => { saveDraft(); state.draft.analysis = el.dataset.provider; saveDraft(); renderCreate(); });
+  $$('[data-output]').forEach(el => el.onclick = () => { saveDraft(); state.draft.outputType = el.dataset.output; renderCreate(); saveDraft(); });
+  $('#noAi').onchange = e => { saveDraft(); state.draft.analysis = e.target.checked ? 'none' : preferredProvider(); renderCreate(); saveDraft(); };
+  $('#pasteUrl').onclick = async () => {
+    try { $('#videoUrl').value = (await pasteText()).trim(); saveDraft(); updateCreate(); }
+    catch { toast('Click the link field and press ⌘V to paste.'); $('#videoUrl').focus(); }
+  };
+  updateCreate();
+}
+function createBlocker() {
+  const d = state.draft;
+  if (state.busy) return 'busy';
+  if (!state.selectedModes.size) return 'Choose at least one output.';
+  if (d.engine === 'local' && !state.status.local?.ready) return 'Set up local video processing in Settings first.';
+  if (d.engine === 'local' && !providerReady(d.analysis)) return `${LABEL[d.analysis]} isn’t connected yet.`;
+  if (d.outputType === 'obsidian' && !d.folder) return 'Choose an Obsidian folder.';
+  if (d.outputType === 'obsidian' && d.engine === 'local' && d.analysis === 'none') return 'Choose Codex or Claude to save a note to Obsidian.';
+  return null;
+}
+function updateCreate() {
+  const d = state.draft, note = $('#providerNote');
+  if (!note) return;
+  const visualMode = ['playbook', 'trading'].some(id => state.selectedModes.has(id));
+  const hint = $('#visualHint');
+  hint.hidden = !visualMode;
+  hint.textContent = d.engine === 'gemini' || d.detail === 'transcript' || d.analysis === 'none'
+    ? 'For illustrated notes, use local processing with frames and choose Codex or Claude.'
+    : 'Relevant video frames will appear alongside the steps they explain.';
+  $('#newModel').hidden = d.engine !== 'local' || !PROVIDERS.includes(d.analysis);
+  const p = provider(d.analysis);
+  note.className = 'provider-note';
+  $$('[data-provider]').forEach(el => { el.disabled = d.engine === 'gemini'; });
+  if (d.engine === 'gemini') note.textContent = 'Gemini watches the video and writes the notes itself.';
+  else if (d.analysis === 'none') note.textContent = 'Only the transcript and frames are saved. You can run AI on them later.';
+  else if (!p?.available) {
+    note.className = 'provider-note warn';
+    note.innerHTML = `${esc(p?.connection === 'missing' ? `${LABEL[d.analysis]} isn’t installed.` : p?.message || 'Not signed in.')} <button type="button" class="link" data-go="settings">Connect</button>`;
+    $$('[data-go]', note).forEach(el => el.onclick = () => navigate('settings'));
+  } else note.textContent = p.connection === 'connected'
+    ? `Connected to ${LABEL[d.analysis]}.`
+    : `Check your ${LABEL[d.analysis]} sign-in before starting.`;
+  $('#submitRun').disabled = Boolean(createBlocker());
+  $('#submitRun').title = createBlocker() && createBlocker() !== 'busy' ? createBlocker() : '';
+}
+async function submitRun(e) {
+  e?.preventDefault();
+  saveDraft();
+  const blocked = createBlocker();
+  if (blocked) { if (blocked !== 'busy') toast(blocked); return; }
+  const d = state.draft;
+  state.busy = true; updateCreate();
+  try {
+    const run = await post('/runs', {
+      url: d.url.trim(), goal: d.goal, start: d.start, end: d.end, engine: d.engine,
+      analysis: d.analysis, ...(d.engine === 'local' ? preferences[d.analysis] : {}), detail: d.detail, modes: [...state.selectedModes], prompts: [],
+      output: d.outputType === 'obsidian' ? {type: 'obsidian', folder: d.folder} : {type: 'chat'}
+    });
+    state.runs.push(run);
+    state.draft = blankDraft({engine: d.engine, analysis: d.analysis, detail: d.detail, outputType: d.outputType, folder: d.folder});
+    saveDraft();
+    state.busy = false;
+    await openRun(run.id);
+  } catch (error) { toast(error.message); }
+  finally { state.busy = false; if (state.page === 'create') updateCreate(); }
+}
+
+/* ---------- Library ---------- */
+function renderLibrary() {
+  $('#page').innerHTML = `
+  <header class="page-head split"><div><h1>Library</h1><p>Every video you’ve analyzed, newest first.</p></div>
+    <input id="librarySearch" class="search" type="search" aria-label="Search library" placeholder="Search titles, channels, goals…" value="${esc(state.filter)}">
+  </header>
+  <div id="libraryResults"></div>`;
+  $('#librarySearch').oninput = e => { state.filter = e.target.value; libraryResults(); };
+  libraryResults();
+}
+function libraryResults() {
+  const q = state.filter.trim().toLowerCase();
+  const runs = [...state.runs].reverse().filter(r => `${r.title || ''} ${r.channel || ''} ${r.videoId} ${modeNames(r.modes)} ${r.goal || ''}`.toLowerCase().includes(q));
+  $('#libraryResults').innerHTML = runs.length ? `<div class="list">${runs.map(r => `
+    <button class="row" data-run="${r.id}">
+      <img class="thumb" src="${thumb(r.videoId)}" alt="" loading="lazy">
+      <div>
+        <h3>${esc(titleOf(r))}</h3>
+        <div class="meta">${[r.channel, dateOf(r.createdAt), engineOf(r)].filter(Boolean).map(esc).join(' · ')}</div>
+        <div class="tags">${r.modes.map(id => `<span class="tag">${esc(modeName(id))}</span>`).join('')}</div>
+      </div>
+      ${statusPill(r)}
+    </button>`).join('')}</div>`
+    : `<div class="empty"><h2>${state.runs.length ? 'No matches' : 'No videos yet'}</h2><p>${state.runs.length ? 'Try a different search.' : 'Analyze a video and it will show up here.'}</p>${state.runs.length ? '' : '<button class="button" data-go="create">New video</button>'}</div>`;
+  $$('[data-run]', $('#libraryResults')).forEach(el => el.onclick = () => openRun(el.dataset.run));
+  $$('[data-go]', $('#libraryResults')).forEach(el => el.onclick = () => navigate(el.dataset.go));
+  hideBrokenThumbs($('#libraryResults'));
+}
+
+/* ---------- Result ---------- */
+async function openRun(id) {
+  saveDraft();
+  try {
+    state.run = await api(`/runs/${id}`);
+    state.page = 'result';
+    state.tab = 'notes';
+    render();
+    window.scrollTo(0, 0);
+  } catch (e) { toast(e.message); }
+}
+const frameList = r => [...(r.report || '').matchAll(/- `([^`]+\.(?:jpg|png))` \(t=([^,)]+)/g)];
+function canRerun(r) { return !PENDING.includes(r.status) && r.engine === 'local' && r.report && (r.evidenceReady || r.status === 'completed' || r.stage === 'Processing stopped.'); }
+function otherProvider(r) { return r.analysis === 'codex' ? 'claude' : r.analysis === 'claude' ? 'codex' : preferredProvider(); }
+function obsidianUrl(note) { return `obsidian://open?vault=${encodeURIComponent(note.vault)}&file=${encodeURIComponent(note.path.replace(/\.md$/, ''))}`; }
+
+function renderResult() {
+  const r = state.run;
+  if (!r) return;
+  const pending = PENDING.includes(r.status), rerun = canRerun(r), other = otherProvider(r);
+  const folders = state.obsidian.folders || [];
+  const canSave = r.status === 'completed' && Boolean(r.content) && hasAI(r) && folders.length;
+  const frames = frameList(r).length;
+  if (!frames && state.tab === 'frames') state.tab = 'notes';
+  $('#page').innerHTML = `
+  <button class="back" id="back">← Library</button>
+  <header class="result-head">
+    <img class="thumb" src="${thumb(r.videoId)}" alt="">
+    <div>
+      <h1>${esc(titleOf(r))}</h1>
+      <div class="meta">${[r.channel, dateOf(r.createdAt), engineOf(r)].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join('')}${statusPill(r)}</div>
+      <div class="tags">${r.modes.map(id => `<span class="tag">${esc(modeName(id))}</span>`).join('')}</div>
+      ${r.goal ? `<p class="goal hint"><strong>Goal:</strong> ${esc(r.goal)}</p>` : ''}
+      <div class="toolbar">
+        <button class="button small" id="openSource">Open video ↗</button>
+        ${r.content || r.report ? '<button class="button small" id="copyOutput">Copy</button><button class="button small" id="exportOutput">Export .md</button>' : ''}
+        ${canSave ? `<span class="inline-form"><select id="noteFolder" aria-label="Obsidian folder">${folders.map(f => `<option ${f === r.output?.folder ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select><button class="button small" id="saveNote">Save to Obsidian</button></span>` : ''}
+        ${rerun ? `<span class="rerun-controls"><select id="rerunProvider" aria-label="Provider">${PROVIDERS.map(id => `<option value="${id}" ${id === other ? 'selected' : ''}>${LABEL[id]}</option>`).join('')}</select><span class="model-picker" id="rerunModel"></span><button class="button small" id="rerun">Rerun</button></span>` : ''}
+        <span class="spacer"></span>
+        ${pending ? '<button class="button small danger" id="cancelRun">Cancel</button>' : '<button class="button small danger" id="deleteRun">Delete</button>'}
+      </div>
+    </div>
+  </header>
+  <div class="stack">
+    ${pending ? `<div class="progress"><div class="spinner" aria-hidden="true"></div><div><strong id="progressStage">${esc(r.stage)}</strong><p>Long videos and local transcription can take several minutes. You can keep using the app.</p></div></div>` : ''}
+    ${r.error ? `<div class="error-box">${esc(r.error)}</div>` : ''}
+    ${r.note ? `<div class="notice"><span>Saved to Obsidian: <strong>${esc(r.note.path)}</strong></span><button class="link" id="openNote">Open in Obsidian ↗</button></div>` : ''}
+    ${r.noteError ? `<div class="error-box">Couldn’t save to Obsidian: ${esc(r.noteError)}</div>` : ''}
+    ${!pending && r.engine === 'local' && !PROVIDERS.includes(r.analysis) ? '<div class="notice">Only the transcript and frames were saved. Choose Codex or Claude and press Rerun to get notes.</div>' : ''}
+    ${r.skill ? `<div class="card skill-card">
+      <div><h3>Agent skill · <code>${esc(r.skill.name)}</code></h3><p>${esc(r.skill.description)}</p><p>Read the skill in the notes below first. Your assistant will follow these instructions.</p></div>
+      <div class="toolbar"><button class="button small" data-install="claude">Add to Claude Code</button><button class="button small" data-install="codex">Add to Codex</button><button class="button small" id="copySkill">Copy SKILL.md</button></div>
+    </div>` : ''}
+  </div>
+  ${frames ? `<div class="tabs" role="tablist"><button role="tab" data-tab="notes" class="${state.tab === 'notes' ? 'active' : ''}">Notes</button><button role="tab" data-tab="frames" class="${state.tab === 'frames' ? 'active' : ''}">Frames (${frames})</button></div>` : ''}
+  <div id="resultBody"></div>`;
+
+  hideBrokenThumbs($('#page'));
+  $('#back').onclick = () => navigate('library');
+  $('#openSource').onclick = () => openExternal(r.url);
+  if ($('#copyOutput')) $('#copyOutput').onclick = async () => {
+    try { await copyText(r.content || r.report); toast('Copied.'); } catch { toast('Clipboard unavailable. Use Export instead.'); }
+  };
+  if ($('#exportOutput')) $('#exportOutput').onclick = exportRun;
+  if ($('#saveNote')) $('#saveNote').onclick = async e => {
+    e.target.disabled = true;
+    try { state.run = {...await post(`/runs/${r.id}/obsidian`, {folder: $('#noteFolder').value}), skill: r.skill}; renderResult(); toast('Saved to Obsidian.'); await refreshRuns(); }
+    catch (error) { toast(error.message); e.target.disabled = false; }
+  };
+  if ($('#openNote')) $('#openNote').onclick = () => openExternal(obsidianUrl(r.note));
+  if (rerun) {
+    const selector = $('#rerunProvider');
+    selector.onchange = () => modelPicker($('#rerunModel'), selector.value);
+    selector.onchange();
+    $('#rerun').onclick = () => rerunWith(selector.value);
+  }
+  if ($('#cancelRun')) $('#cancelRun').onclick = async () => {
+    try { state.run = await post(`/runs/${r.id}/cancel`); renderResult(); await refreshRuns(); } catch (e) { toast(e.message); }
+  };
+  if ($('#deleteRun')) $('#deleteRun').onclick = async () => {
+    if (!confirm('Delete this video and its saved transcript and frames?')) return;
+    try { await api(`/runs/${r.id}`, {method: 'DELETE'}); await refreshRuns(); navigate('library'); toast('Deleted.'); } catch (e) { toast(e.message); }
+  };
+  $$('[data-install]').forEach(el => el.onclick = () => installSkill(el));
+  if ($('#copySkill')) $('#copySkill').onclick = async () => {
+    const body = (r.content || '').match(/^````skill[ \t]*\r?\n([\s\S]*?)\r?\n````[ \t]*$/m)?.[1];
+    try { await copyText(body.trim() + '\n'); toast('SKILL.md copied.'); } catch { toast('Clipboard unavailable.'); }
+  };
+  $$('[data-tab]').forEach(el => el.onclick = () => {
+    state.tab = el.dataset.tab;
+    $$('[data-tab]').forEach(b => b.classList.toggle('active', b === el));
+    renderResultBody();
+  });
+  renderResultBody();
+}
+async function rerunWith(analysis) {
+  const r = state.run;
+  try {
+    const next = await post(`/runs/${r.id}/regenerate`, {analysis, ...preferences[analysis]});
+    await refreshRuns();
+    if (state.run?.id === r.id) await openRun(next.id);
+  } catch (error) { toast(error.message); }
+}
+async function installSkill(button) {
+  const r = state.run, target = button.dataset.install, overwrite = button.dataset.overwrite === '1';
+  button.disabled = true;
+  try {
+    const res = await rawApi(`/runs/${r.id}/skill`, {method: 'POST', body: JSON.stringify({target, overwrite})});
+    if (res.status === 409 && res.body.exists) {
+      button.dataset.overwrite = '1';
+      button.textContent = 'Replace existing skill';
+      toast(`${res.body.error} Click again to replace it.`);
+    } else if (res.status >= 400) throw Error(res.body.error || 'Could not add the skill.');
+    else {
+      delete button.dataset.overwrite;
+      button.textContent = target === 'claude' ? 'Added to Claude Code ✓' : 'Added to Codex ✓';
+      toast(`Saved to ${res.body.path.replace(/^\/Users\/[^/]+/, '~')}`);
+    }
+  } catch (e) { toast(e.message); }
+  finally { button.disabled = false; }
+}
+async function exportRun() {
+  const r = state.run;
+  try {
+    const res = await rawApi(`/runs/${r.id}/export`);
+    if (res.status !== 200) throw Error('Could not export this video.');
+    const filename = `${(r.title || r.videoId).replace(/[\\/:*?"<>|]/g, ' ').trim().slice(0, 120)}.md`;
+    if (native) await native.postMessage({action: 'export', text: res.body, filename});
+    else {
+      const url = URL.createObjectURL(new Blob([res.body], {type: 'text/markdown'})), a = document.createElement('a');
+      a.href = url; a.download = filename; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }
+  } catch (e) { toast(e.message); }
+}
+function renderResultBody() {
+  const r = state.run, body = $('#resultBody');
+  if (state.tab === 'frames') {
+    body.innerHTML = `<div class="frames">${frameList(r).map((f, i) => `<figure><img src="/api/runs/${r.id}/frame?index=${i}&token=${esc(token)}" alt="Frame at ${esc(f[2])}" loading="lazy"><figcaption>${esc(f[2])}</figcaption></figure>`).join('')}</div>`;
+    return;
+  }
+  const text = r.content || r.report;
+  body.innerHTML = text ? `<article class="markdown">${markdown(text, r.url, r)}</article>`
+    : `<p class="hint">${PENDING.includes(r.status) ? 'Your notes will appear here when processing finishes.' : 'No notes are available for this video.'}</p>`;
+}
+
+/* ---------- Markdown ---------- */
+const TIMESTAMP = /^(?:\d{1,2}:)?\d{1,2}:[0-5]\d(?:\s*[-–]\s*(?:\d{1,2}:)?\d{1,2}:[0-5]\d)?$/;
+function inline(source, url) {
+  const codes = [];
+  let t = String(source).replace(/`([^`]+)`/g, (_, code) => { codes.push(code); return `\u0000${codes.length - 1}\u0000`; });
+  t = esc(t);
+  t = t.replace(/\[((?:\d{1,2}:)?\d{1,2}:[0-5]\d(?:\s*[-–]\s*(?:\d{1,2}:)?\d{1,2}:[0-5]\d)?)\](?!\()/g, (all, stamp) => {
+    if (!url) return all;
+    const seconds = stamp.split(/\s*[-–]\s*/)[0].split(':').reduce((n, p) => n * 60 + Number(p), 0);
+    return `<a class="ts" href="${esc(url)}&amp;t=${seconds}s" target="_blank" rel="noopener noreferrer">${stamp}</a>`;
+  });
+  t = t.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, href) => `<a ${TIMESTAMP.test(label) ? 'class="ts" ' : ''}href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+  t = t.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  t = t.replace(/(^|[^*\w])\*(?!\s)([^*]+?)\*(?!\*)/g, '$1<em>$2</em>');
+  return t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[i])}</code>`);
+}
+function cells(line) { return line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map(c => c.trim()); }
+function markdown(source, url, run) {
+  const frames = frameList(run);
+  const lines = String(source).split('\n'), stack = [];
+  let html = '', para = [], quote = [], i = 0;
+  const flushPara = () => { if (para.length) { html += `<p>${inline(para.join(' '), url)}</p>`; para = []; } };
+  const flushQuote = () => { if (quote.length) { html += `<blockquote>${inline(quote.join(' '), url)}</blockquote>`; quote = []; } };
+  const closeLists = (indent = -1) => { while (stack.length && stack.at(-1).indent > indent) html += `</li></${stack.pop().type}>`; };
+  const flushAll = () => { flushPara(); flushQuote(); closeLists(); };
+  while (i < lines.length) {
+    const line = lines[i];
+    const image = line.match(/^\s*<!--frame:(\d+)-->\s*$/);
+    if (image) {
+      flushAll();
+      const index = Number(image[1]) - 1;
+      const frame = frames[index];
+      if (frame) html += `<img class="note-frame" loading="lazy" src="/api/runs/${run.id}/frame?index=${index}&token=${esc(token)}" alt="Video frame at ${esc(frame[2])}">`;
+      i++;
+      continue;
+    }
+    const fence = line.match(/^\s*(`{3,}|~{3,})\s*([\w.-]*)\s*$/);
+    if (fence) {
+      flushAll();
+      const [marker, lang] = [fence[1], fence[2]], code = [];
+      i++;
+      while (i < lines.length && !(lines[i].trim().startsWith(marker[0].repeat(marker.length)) && /^\s*[`~]+\s*$/.test(lines[i]))) code.push(lines[i++]);
+      i++;
+      if (lang === 'skill') html += '<div class="code-label">SKILL.md</div>';
+      html += `<pre><code>${esc(code.join('\n'))}</code></pre>`;
+      continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1] || '')) {
+      flushAll();
+      const head = cells(line);
+      i += 2;
+      let rows = '';
+      while (i < lines.length && /^\s*\|/.test(lines[i])) rows += `<tr>${cells(lines[i++]).map(c => `<td>${inline(c, url)}</td>`).join('')}</tr>`;
+      html += `<table><thead><tr>${head.map(c => `<th>${inline(c, url)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
+      continue;
+    }
+    const heading = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+    const item = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
+    if (heading) { flushAll(); const n = Math.min(heading[1].length, 4); html += `<h${n}>${inline(heading[2], url)}</h${n}>`; }
+    else if (item) {
+      flushPara(); flushQuote();
+      const indent = item[1].replace(/\t/g, '  ').length, type = /\d/.test(item[2]) ? 'ol' : 'ul';
+      let content = item[3], cls = '';
+      const task = content.match(/^\[([ xX])\]\s+(.*)$/);
+      if (task) { cls = ' class="task"'; content = `<input type="checkbox" disabled ${task[1] !== ' ' ? 'checked' : ''}>${inline(task[2], url)}`; }
+      else content = inline(content, url);
+      if (!stack.length || indent > stack.at(-1).indent) { html += `<${type}>`; stack.push({type, indent}); }
+      else {
+        closeLists(indent);
+        if (stack.length && stack.at(-1).type !== type) { html += `</li></${stack.pop().type}><${type}>`; stack.push({type, indent}); }
+        else if (stack.length) html += '</li>';
+        else { html += `<${type}>`; stack.push({type, indent}); }
+      }
+      html += `<li${cls}>${content}`;
+    }
+    else if (!line.trim()) { flushPara(); flushQuote(); }
+    else if (stack.length && /^\s+\S/.test(line)) html += ` ${inline(line.trim(), url)}`;
+    else if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { flushAll(); html += '<hr>'; }
+    else if (/^\s*>/.test(line)) { flushPara(); closeLists(); quote.push(line.replace(/^\s*>\s?/, '')); }
+    else { flushQuote(); closeLists(); para.push(line.trim()); }
+    i++;
+  }
+  flushAll();
+  return html;
+}
+
+/* ---------- Settings ---------- */
+async function saveSettings(patch) {
+  const result = await api('/settings', {method: 'PUT', body: JSON.stringify({
+    defaultEngine: state.defaultEngine, defaultAnalysis: state.defaultAnalysis,
+    ...patch
+  })});
+  state.defaultEngine = result.defaultEngine;
+  state.defaultAnalysis = result.defaultAnalysis;
+  state.obsidian = result.obsidian;
+}
+function providerSetting(id) {
+  const p = provider(id) || {}, connected = p.available && p.connection === 'connected';
+  const status = {connected: 'Connected', missing: 'Not installed', 'sign-in': 'Sign-in needed', expired: 'Sign-in expired', unknown: 'Status unknown'}[p.connection] || 'Checking…';
+  const install = id === 'codex' ? 'npm install -g @openai/codex' : 'curl -fsSL https://claude.ai/install.sh | bash';
+  const login = id === 'codex' ? 'codex login' : `${p.command || 'claude'} auth login`;
+  const about = id === 'codex' ? 'Uses the Codex CLI with your ChatGPT account.'
+    : `Uses Claude Code with your Claude account.${p.bundled ? ' Found inside the Claude desktop app.' : ' If you have the Claude desktop app, its built-in copy is found automatically.'}`;
+  const command = c => `<div class="command"><code>${esc(c)}</code><button class="link" data-copy="${esc(c)}">Copy</button></div>`;
+  return `<div class="setting"><div><h3>${LABEL[id]}</h3><p>${about}</p>
+    ${connected ? '' : `<div class="commands">${p.connection === 'missing' ? command(install) : ''}${command(login)}<p class="hint">Run these in Terminal, then press Refresh.</p></div>`}
+  </div><span class="pill ${connected ? 'ok' : 'warn'}"><span class="status-dot ${connected ? 'ok' : 'warn'}"></span>${status}</span></div>`;
+}
+function renderSettings() {
+  const s = state.status, local = s.local || {}, setup = state.setup || {}, installing = setup.status === 'running', o = state.obsidian;
+  $('#page').innerHTML = `
+  <header class="page-head split"><div><h1>Settings</h1><p>Connect your AI accounts, Obsidian, and local video processing.</p></div><button class="button" id="refreshSetup">Refresh</button></header>
+  <div class="settings">
+    <section class="card">
+      <div class="card-head"><h2>AI accounts</h2></div>
+      ${PROVIDERS.map(providerSetting).join('')}
+      <div class="setting"><div><h3>Default for new videos</h3><p>You can switch on each video, or rerun a saved one with the other.</p></div>
+        <select id="defaultAnalysis">${PROVIDERS.map(id => `<option value="${id}" ${id === state.defaultAnalysis ? 'selected' : ''}>${LABEL[id]}</option>`).join('')}</select></div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>Obsidian</h2></div>
+      <label class="label" for="vaultPath">Vault folder</label>
+      <div class="vault-row"><input id="vaultPath" value="${esc(o.vault)}" placeholder="/Users/you/Documents/My Vault"><button class="button" id="saveVault">Save</button></div>
+      <p class="hint">Each video becomes a new note named after the video. Existing notes are never changed.</p>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>Video processing</h2><span class="pill ${local.ready ? 'ok' : 'warn'}">${local.platformError ? 'Unsupported Mac' : local.ready ? 'Ready' : 'Setup needed'}</span></div>
+      <p class="hint">Captions are used first. Videos without captions are transcribed on this Mac with WhisperX.</p>
+      <div class="tags mt">${Object.entries(s.tools || {}).map(([name, ok]) => `<span class="tag">${esc(name)} ${ok ? '✓' : '— missing'}</span>`).join('')}<span class="tag">WhisperX ${local.whisperxReady ? '✓' : '— not installed'}</span></div>
+      ${local.platformError ? `<div class="error-box mt">${esc(local.platformError)}</div>` : !local.ready || installing ? `
+        <label class="consent"><input type="checkbox" id="setupConsent" ${installing ? 'disabled' : ''}> Download and install the local tools and WhisperX model (about 1.5 GB, needs 3 GB free).</label>
+        <button class="button primary" id="installLocal" ${installing ? 'disabled' : ''}>${installing ? 'Installing…' : 'Install'}</button>
+        ${installing ? '<button class="button danger" id="cancelSetup">Cancel</button>' : ''}` : ''}
+      <p class="hint" id="setupStage" role="status">${esc(setup.stage || '')}</p>
+      ${setup.error ? `<div class="error-box">${esc(setup.error)}</div>` : ''}
+      ${setup.logs?.length ? `<details class="log"><summary>Installation log</summary><pre id="setupLog">${esc(setup.logs.join('\n'))}</pre></details>` : ''}
+      <div class="setting mt"><div><h3>Default processing</h3><p>Gemini is optional and needs your own key.</p></div>
+        <select id="defaultEngine"><option value="local" ${state.defaultEngine === 'local' ? 'selected' : ''}>On this Mac</option><option value="gemini" ${state.defaultEngine === 'gemini' ? 'selected' : ''}>Gemini</option></select></div>
+    </section>
+  </div>`;
+  $('#refreshSetup').onclick = refreshSetup;
+  $$('[data-copy]').forEach(el => el.onclick = async () => { try { await copyText(el.dataset.copy); toast('Copied.'); } catch (e) { toast(e.message); } });
+  $('#defaultAnalysis').onchange = async e => {
+    try { await saveSettings({defaultAnalysis: e.target.value}); state.draft.analysis = state.defaultAnalysis; saveDraft(); toast('Default updated.'); } catch (error) { toast(error.message); }
+  };
+  $('#defaultEngine').onchange = async e => {
+    try { await saveSettings({defaultEngine: e.target.value}); state.draft.engine = state.defaultEngine; saveDraft(); toast('Default updated.'); } catch (error) { toast(error.message); }
+  };
+  $('#saveVault').onclick = async () => {
+    try { await saveSettings({obsidianVault: $('#vaultPath').value.trim(), obsidianFolders: []}); renderSettings(); toast('Vault saved. Choose a folder when saving your notes.'); } catch (e) { toast(e.message); }
+  };
+  if ($('#installLocal')) $('#installLocal').onclick = async () => {
+    if (!$('#setupConsent').checked) { toast('Tick the box to confirm the download first.'); return; }
+    try { state.setup = await post('/setup', {consent: true}); renderSettings(); } catch (e) { toast(e.message); }
+  };
+  if ($('#cancelSetup')) $('#cancelSetup').onclick = async () => { try { await post('/setup/cancel'); toast('Stopping setup…'); } catch (e) { toast(e.message); } };
+}
+async function refreshSetup() {
+  try {
+    Object.assign(state, await api('/setup'));
+    if (state.page === 'settings') renderSettings(); else if (state.page === 'create') renderCreate();
+    toast('Checks refreshed.');
+  } catch (e) { toast(e.message); }
+}
+
+/* ---------- Polling ---------- */
+async function refreshRuns() { state.runs = await api('/runs'); sidebar(); }
+async function poll() {
+  if (polling || document.hidden) return;
+  polling = true;
+  try {
+    if (state.setup?.status === 'running') {
+      const previous = state.setup.status;
+      Object.assign(state, await api('/setup'));
+      if (state.page === 'settings') {
+        if (state.setup.status !== previous) renderSettings();
+        else { if ($('#setupStage')) $('#setupStage').textContent = state.setup.stage; if ($('#setupLog')) $('#setupLog').textContent = (state.setup.logs || []).join('\n'); }
+      }
+    }
+    const signature = () => JSON.stringify(state.runs.map(r => [r.status, r.title]));
+    const before = signature();
+    await refreshRuns();
+    const r = state.run;
+    if (state.page === 'result' && r && (PENDING.includes(r.status) || !r.title)) {
+      const run = await api(`/runs/${r.id}`);
+      if (state.page === 'result' && state.run?.id === run.id) {
+        const changed = r.status !== run.status || r.title !== run.title;
+        state.run = run;
+        if (changed) renderResult(); else if ($('#progressStage')) $('#progressStage').textContent = run.stage;
+      }
+    } else if (state.page === 'library' && before !== signature()) libraryResults();
+  } catch {} finally { polling = false; }
+}
+
+/* ---------- Start ---------- */
+$$('[data-page]').forEach(el => el.onclick = () => navigate(el.dataset.page));
+$('.brand').onclick = e => { e.preventDefault(); navigate('create'); };
+document.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && state.page === 'create') { e.preventDefault(); $('#createForm')?.requestSubmit(); }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') { e.preventDefault(); navigate('create'); $('#videoUrl')?.focus(); }
+});
+window.addEventListener('beforeunload', saveDraft);
+async function init() {
+  $('#page').innerHTML = '<div class="loading">Opening…</div>';
+  try {
+    Object.assign(state, await api('/bootstrap'));
+    state.draft = blankDraft({engine: state.defaultEngine, analysis: preferredProvider()});
+    try {
+      const saved = JSON.parse(localStorage.getItem('watcher-draft-v2'));
+      if (saved) {
+        const {selectedModes} = saved;
+        for (const key of Object.keys(state.draft)) {
+          if (typeof saved[key] === 'string') state.draft[key] = saved[key];
+        }
+        const modes = (selectedModes || []).filter(x => state.modes.some(m => m.id === x));
+        if (modes.length) state.selectedModes = new Set(modes);
+      }
+    } catch {}
+    if (!state.status.local?.ready) navigate('settings'); else render();
+    setInterval(poll, 2000);
+  } catch (e) {
+    $('#page').innerHTML = `<div class="error-box">${esc(e.message)}<p>Close this window and reopen YT Watcher.</p></div>`;
+  }
+}
 init();
