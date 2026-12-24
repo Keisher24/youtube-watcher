@@ -67,7 +67,7 @@ export function redact(text) {
 // For text that leaves this Mac, such as a diagnostics export: also hides the account name in home paths.
 export function redactForDiagnostics(text, home = os.homedir()) {
   let safe = redact(text);
-  if (home && home !== path.parse(home).root) safe = safe.replaceAll(home + path.sep, '~' + path.sep);
+  if (home && home !== path.parse(home).root) for (const slash of ['/', '\\']) safe = safe.replaceAll(home + slash, '~' + slash);
   return safe.replace(/(\/Users\/|\/home\/|\b[A-Z]:\\+Users\\+)(?!Shared\b)[^\s/\\"'`:]+/g, '$1[user]');
 }
 export async function runChild(executable,args,{cwd,env=runtimeEnv(),input='',signal,onStdout,onLog,timeoutMs=20*60*1000,killGraceMs=1500,maxOutput=12_000_000,spawnProcess=spawn,label='Process'}={}){
