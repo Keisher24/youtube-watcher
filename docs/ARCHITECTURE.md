@@ -50,3 +50,4 @@ If it is killed between writing an Obsidian note and recording it, resuming writ
 
 Storage is described in [ADR 1](adr/0001-file-storage.md).
 Trust boundaries and protections are in the [threat model](THREAT_MODEL.md).
+Measured times are in [Benchmarks](BENCHMARKS.md).

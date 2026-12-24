@@ -1,0 +1,110 @@
+{
+ "schemaVersion": 1,
+ "kind": "overlap",
+ "repeats": 3,
+ "environment": {
+  "date": "2026-12-24",
+  "commit": "9b19328b2491fdb2007a2e507a06b91e2ac25614",
+  "uncommittedChanges": false,
+  "chip": "Apple M5",
+  "logicalCpus": 10,
+  "memoryGB": 24,
+  "os": "macOS 26.6",
+  "power": "battery",
+  "python": "3.15.2",
+  "node": "26.13.0",
+  "ffmpeg": "9.0.2",
+  "rssSampleSeconds": 0.5,
+  "whisperx": {
+   "version": "3.8.6",
+   "model": "small",
+   "device": "cpu",
+   "computeType": "int8",
+   "batchSize": 8,
+   "language": "auto"
+  }
+ },
+ "cases": [
+  {
+   "id": "overlapped-motion-5",
+   "sourceSeconds": 300,
+   "runs": [
+    {
+     "wallSeconds": 26.118,
+     "cpuSeconds": 112.515,
+     "peakRssMB": 3645.9,
+     "peakRssProgram": "python",
+     "peakRssAtSeconds": 14.6,
+     "rssSamples": 49,
+     "loadBefore": 5.12,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 26057.7,
+      "ms": {
+       "metadataCaptions": null,
+       "mediaReuse": null,
+       "download": null,
+       "probe": null,
+       "frameExtraction": 3414.8,
+       "audioExtraction": 485.9,
+       "transcription": 25542.3,
+       "reportRendering": null
+      }
+     },
+     "frames": 96,
+     "segments": 11
+    },
+    {
+     "wallSeconds": 25.93,
+     "cpuSeconds": 112.568,
+     "peakRssMB": 3648.4,
+     "peakRssProgram": "python",
+     "peakRssAtSeconds": 14.6,
+     "rssSamples": 49,
+     "loadBefore": 5.6,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 25867.9,
+      "ms": {
+       "metadataCaptions": null,
+       "mediaReuse": null,
+       "download": null,
+       "probe": null,
+       "frameExtraction": 3447.5,
+       "audioExtraction": 485.3,
+       "transcription": 25349.3,
+       "reportRendering": null
+      }
+     },
+     "frames": 96,
+     "segments": 11
+    },
+    {
+     "wallSeconds": 25.553,
+     "cpuSeconds": 113.969,
+     "peakRssMB": 3642.1,
+     "peakRssProgram": "python",
+     "peakRssAtSeconds": 13.0,
+     "rssSamples": 48,
+     "loadBefore": 5.33,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 25507.6,
+      "ms": {
+       "metadataCaptions": null,
+       "mediaReuse": null,
+       "download": null,
+       "probe": null,
+       "frameExtraction": 3459.4,
+       "audioExtraction": 482.8,
+       "transcription": 24997.8,
+       "reportRendering": null
+      }
+     },
+     "frames": 96,
+     "segments": 11
+    }
+   ]
+  }
+ ]
+}

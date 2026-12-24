@@ -95,7 +95,7 @@ test('runs keep their timings in history, including the evidence stage', async t
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'watcher-timing-'));
   const app = await createApp({
     dataDir,
-    runProcess: async () => ({code: 0, report: job.report}),
+    runProcess: async () => ({code: 0, report: job.report, stages: {schemaVersion: 1, ms: {download: 12, transcription: null}}}),
     synthesize: async (j, {onTiming}) => { onTiming({provider: 'claude', cliMs: 5, totalMs: 6}); return '## Summary\nDone.'; }
   });
   // Close the app before removing its folder, so its last history write has somewhere to go.
@@ -113,4 +113,5 @@ test('runs keep their timings in history, including the evidence stage', async t
   assert.equal(typeof run.timings.evidenceMs, 'number');
   assert.equal(run.timings.provider, 'claude');
   assert.equal(run.timings.cliMs, 5);
+  assert.deepEqual(run.timings.stages.ms, {download: 12, transcription: null}, 'a stage that did not run stays null');
 });

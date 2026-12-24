@@ -29,6 +29,7 @@ def main():
         return
     request = json.load(sys.stdin)
     import watch
+    from stage_timing import StageRecorder
     argv = ['watch', request['url'], '--engine', request['engine'], '--question', request['question'], '--out-dir', request['outDir']]
     if request['engine'] == 'local':
         argv.extend(['--detail', request['detail'], '--whisper', 'whisperx'])
@@ -38,9 +39,10 @@ def main():
         if request.get(flag): argv.extend(['--' + flag, request[flag]])
     sys.argv = argv
     report = io.StringIO()
+    stages = StageRecorder()
     with contextlib.redirect_stdout(report):
-        code = watch.main(media_sources=request.get('mediaSources', []), video_id=request.get('videoId'))
-    print(json.dumps({'code': code, 'report': report.getvalue()}))
+        code = watch.main(media_sources=request.get('mediaSources', []), video_id=request.get('videoId'), stages=stages)
+    print(json.dumps({'code': code, 'report': report.getvalue(), 'stages': stages.snapshot()}))
 
 if __name__ == '__main__':
     try:

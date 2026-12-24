@@ -12,6 +12,7 @@ import math
 import shutil
 import sys
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 
 
@@ -25,6 +26,7 @@ from frames import MAX_FPS, auto_fps, auto_fps_focus, extract_at_timestamps, ext
 from transcribe import filter_range, format_transcript, parse_vtt  # noqa: E402
 from whisper import load_api_key, transcribe_video  # noqa: E402
 from runtime import configure_stdio  # noqa: E402
+from stage_timing import StageRecorder  # noqa: E402
 
 
 LOCAL_ONLY_FLAGS = (("--detail", "detail"), ("--fps", "fps"), ("--max-frames", "max_frames"),
@@ -92,7 +94,8 @@ def run_gemini(args, config, key, start_sec, end_sec, auth) -> int:
     return 0
 
 
-def main(*, media_sources=(), video_id=None) -> int:
+def main(*, media_sources=(), video_id=None, stages=None) -> int:
+    stages = stages or StageRecorder()
     ap = argparse.ArgumentParser(
         prog="watch",
         description="Download a video, extract auto-scaled frames, and surface the transcript.",
@@ -165,6 +168,7 @@ def main(*, media_sources=(), video_id=None) -> int:
 
     gemini_key = load_gemini_key()
     if resolve_engine(args.engine or config["engine"], bool(gemini_key)) == "gemini":
+        stages.note(engine="gemini")
         return run_gemini(args, config, gemini_key, start_sec, end_sec, auth)
 
     parent = Path(args.out_dir).expanduser().resolve() if args.out_dir else None
@@ -186,22 +190,26 @@ def main(*, media_sources=(), video_id=None) -> int:
     if url_source:
         sub_lang = args.sub_lang or config["sub_lang"]
         if media_sources and video_id:
-            reused_media = reuse_youtube_media(args.source, video_id, media_sources, work / "download", sub_lang=sub_lang)
+            with stages.stage("mediaReuse"):
+                reused_media = reuse_youtube_media(args.source, video_id, media_sources, work / "download", sub_lang=sub_lang)
         if reused_media:
             print("[watch] Reusing the saved download…", file=sys.stderr)
             dl = reused_media
             if not dl["subtitle_path"]:
                 print("[watch] Checking for captions for the saved video…", file=sys.stderr)
-                captions = fetch_captions(args.source, work / "captions", sub_lang=sub_lang, **auth)
+                with stages.stage("metadataCaptions"):
+                    captions = fetch_captions(args.source, work / "captions", sub_lang=sub_lang, **auth)
                 dl.update(subtitle_path=captions["subtitle_path"],
                           caption_track=captions["caption_track"], errors=captions["errors"])
         else:
             print("[watch] checking metadata/captions via yt-dlp…", file=sys.stderr)
-            dl = fetch_captions(args.source, work / "download", sub_lang=sub_lang, **auth)
+            with stages.stage("metadataCaptions"):
+                dl = fetch_captions(args.source, work / "download", sub_lang=sub_lang, **auth)
         errors.extend(dl.get("errors", []))
         if dl.get("subtitle_path"):
             try:
-                all_segments = parse_vtt(dl["subtitle_path"])
+                with stages.stage("metadataCaptions"):
+                    all_segments = parse_vtt(dl["subtitle_path"])
                 track_available = bool(all_segments)
                 track = dl.get("caption_track") or {}
                 transcript_source = (f"captions ({track.get('language', 'unknown')}, "
@@ -219,8 +227,10 @@ def main(*, media_sources=(), video_id=None) -> int:
             duration = (dl.get("info") or {}).get("duration")
             length = f" · {format_time(duration)} source" if isinstance(duration, (int, float)) and math.isfinite(duration) and duration > 0 else ""
             print(f"[watch] Downloading media{length}…" if url_source else "[watch] Using local file…", file=sys.stderr)
-            media = download(args.source, work / "download", audio_only=audio_only,
-                             **({"context": dl, **auth} if url_source else {}))
+            # A local file is only resolved, so it has no download time to report.
+            with stages.stage("download") if url_source else nullcontext():
+                media = download(args.source, work / "download", audio_only=audio_only,
+                                 **({"context": dl, **auth} if url_source else {}))
             dl.update(media)
             video_path = dl["video_path"]
         except SystemExit as exc:
@@ -237,7 +247,8 @@ def main(*, media_sources=(), video_id=None) -> int:
             "has_audio": False, "has_video": False}
     if video_path:
         try:
-            meta = get_metadata(video_path)
+            with stages.stage("probe"):
+                meta = get_metadata(video_path)
         except SystemExit as exc:
             visual_error = f"Visuals/audio metadata unavailable: {exc}"
             errors.append(visual_error)
@@ -265,17 +276,19 @@ def main(*, media_sources=(), video_id=None) -> int:
             print("[watch] Extracting frames from the selected range…", file=sys.stderr)
         try:
             if cue_timestamps:
-                cue_frames, cue_meta = extract_at_timestamps(
-                    video_path, work / "frames", cue_timestamps, resolution=args.resolution,
-                    max_frames=max_frames, start_seconds=start_sec, end_seconds=effective_end or end_sec)
+                with stages.stage("frameExtraction"):
+                    cue_frames, cue_meta = extract_at_timestamps(
+                        video_path, work / "frames", cue_timestamps, resolution=args.resolution,
+                        max_frames=max_frames, start_seconds=start_sec, end_seconds=effective_end or end_sec)
             detail_budget = None if max_frames is None else max_frames - len(cue_frames)
             if detail != "transcript" and detail_budget != 0:
                 kwargs = dict(resolution=args.resolution, max_frames=detail_budget,
                               start_seconds=start_sec, end_seconds=effective_end or end_sec, dedup=not args.no_dedup)
-                if detail == "efficient":
-                    frames, frame_meta = extract_keyframes(video_path, work / "frames", **kwargs)
-                else:
-                    frames, frame_meta = extract_scene_or_uniform(video_path, work / "frames", fps=fps, target_frames=target, **kwargs)
+                with stages.stage("frameExtraction"):
+                    if detail == "efficient":
+                        frames, frame_meta = extract_keyframes(video_path, work / "frames", **kwargs)
+                    else:
+                        frames, frame_meta = extract_scene_or_uniform(video_path, work / "frames", fps=fps, target_frames=target, **kwargs)
         except SystemExit as exc:
             visual_error = f"Visual extraction unavailable: {exc}"
             errors.append(visual_error)
@@ -285,12 +298,14 @@ def main(*, media_sources=(), video_id=None) -> int:
         frames = merge_frames(frames, cue_frames)
 
     transcript_state = "missing"
+    transcribed_by = None
     if not track_available and backend_choice != "none" and video_path and meta.get("has_audio"):
         backend, api_key = ("whisperx", None) if backend_choice == "whisperx" else load_api_key(None if backend_choice == "auto" else backend_choice)
         if backend:
             try:
                 print("[watch] Transcribing audio…", file=sys.stderr)
-                all_segments, used_backend = transcribe_video(video_path, work / "audio.mp3", backend=backend, api_key=api_key)
+                all_segments, used_backend = transcribe_video(video_path, work / "audio.mp3", backend=backend, api_key=api_key, stages=stages)
+                transcribed_by = used_backend
                 gaps = getattr(all_segments, "gaps", [])
                 track_available = True
                 transcript_state = "no speech" if not all_segments else "available"
@@ -316,6 +331,27 @@ def main(*, media_sources=(), video_id=None) -> int:
     for error in errors:
         print(f"[watch] {error}", file=sys.stderr)
 
+    caption_track = dl.get("caption_track") or {}
+    source = transcribed_by or ("captions" if track_available else "none")
+    batch = config["whisperx_batch_size"]
+    stages.note(
+        engine="local", detail=detail,
+        media={"source": "none" if not video_path else "reused" if reused_media else "download" if url_source else "local",
+               "durationSeconds": full_duration or None},
+        range={"focused": focused, "startSeconds": effective_start, "endSeconds": effective_end or None},
+        transcript={"source": source, "status": transcript_state[:80], "segments": len(all_segments), "segmentsInRange": len(transcript_segments),
+                    "captions": {key: str(caption_track.get(key, "unknown"))[:40] for key in ("language", "kind", "provenance")}
+                    if source == "captions" else None},
+        frames={"engine": frame_meta.get("engine", "none"), "fallback": bool(frame_meta.get("fallback")),
+                "candidates": frame_meta.get("candidate_count", 0), "duplicatesDropped": frame_meta.get("deduped_count", 0),
+                "afterDedup": frame_meta.get("candidate_count", 0) - frame_meta.get("deduped_count", 0),
+                "selected": frame_meta.get("selected_count", 0), "cues": len(cue_frames)},
+        whisperx={"model": config["whisperx_model"], "device": config["whisperx_device"],
+                  "computeType": config["whisperx_compute_type"],
+                  "batchSize": int(batch) if batch.isdigit() else batch,
+                  "language": config["whisperx_language"] or "auto"} if transcribed_by == "whisperx" else None,
+    )
+    finish_report = stages.begin("reportRendering")
     info = dl.get("info") or {}
 
     print()
@@ -451,6 +487,7 @@ def main(*, media_sources=(), video_id=None) -> int:
     print()
     print("---")
     print(f"_Work dir: `{work}` — delete when done._")
+    finish_report()
 
     return 1 if errors and not frames and not transcript_segments and not track_available else 0
 

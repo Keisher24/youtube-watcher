@@ -152,7 +152,10 @@ function timingsOf(r) {
     typeof t.cliMs === 'number' && `${LABEL[t.provider] || 'AI'} total: ${seconds(t.cliMs)}`
   ].filter(Boolean);
   if (!parts.length) return '';
+  const stage = t.stages?.ms || {};
   const details = [
+    ...[['metadataCaptions', 'Captions'], ['download', 'Download'], ['frameExtraction', 'Frames'], ['transcription', 'Transcription']]
+      .map(([key, label]) => typeof stage[key] === 'number' && `${label}: ${seconds(stage[key])}`),
     typeof t.frames === 'number' && `${t.frames} frames${t.imageBytes ? ` (${sizeOf(t.imageBytes)})` : ''}`,
     typeof t.payloadBytes === 'number' && `${sizeOf(t.payloadBytes)} sent`,
     typeof t.inputTokens === 'number' && `${countOf(t.inputTokens)} tokens in${t.cachedTokens ? ` (${countOf(t.cachedTokens)} cached)` : ''}`,
