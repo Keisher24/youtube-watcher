@@ -10,6 +10,7 @@ import {randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {synthesize as synthesizeProvider,PROVIDERS} from './synthesize.mjs';
 import {probeProvider} from './provider-security.mjs';
 import {findExecutable,runtimeEnv,redact,runChild} from './runtime.mjs';
+import {SkillInstallError,installSkill,previewSkill} from './skill-install.mjs';
 import {MODES,PROMPTS,validateRun,buildPrompt,extractSkill,noteName,reportMetadata,linkTimestamps} from './domain.mjs';
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const MAX_BODY=80000;
@@ -296,15 +297,19 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
             if(job.status!=='completed'||!job.content||(job.engine==='local'&&!['codex','claude'].includes(job.analysis)))return json(409,{error:'Only finished AI outputs can be saved to Obsidian.'});
             try{job.note=await saveNote(job, body.folder);delete job.noteError;await persist();return json(200,job);}catch(e){return json(400,{error:e.message});}
           }
-          if(req.method==='POST'&&match[2]==='skill'){
-            const skill=extractSkill(job.content);if(!skill)return json(404,{error:'This output has no agent skill. Run it with the Agent skill output selected.'});
-            if(!['claude','codex'].includes(body.target))return json(400,{error:'Choose Claude Code or Codex.'});
-            const file=path.join(skillRoot(body.target),skill.name,'SKILL.md');
-            let exists=false;try{await fs.access(file);exists=true;}catch{}
-            if(exists&&body.overwrite!==true)return json(409,{error:`A skill named ${skill.name} already exists.`,exists:true,path:file});
-            await fs.mkdir(path.dirname(file),{recursive:true});
-            const tmp=file+'.tmp';await fs.writeFile(tmp,skill.body,{mode:0o644});await fs.rename(tmp,file);
-            return json(200,{installed:true,name:skill.name,target:body.target,path:file});
+          // GET shows the exact skill and destination. POST installs it only with the sha256 from that preview.
+          if (match[2] === 'skill' && ['GET', 'POST'].includes(req.method)) {
+            const skill = extractSkill(job.content);
+            if (!skill) return json(404, {error: 'This output has no agent skill. Run it with the Agent skill output selected.'});
+            const target = req.method === 'GET' ? url.searchParams.get('target') : body?.target;
+            if (!['claude', 'codex'].includes(target)) return json(400, {error: 'Choose Claude Code or Codex.'});
+            try {
+              if (req.method === 'GET') return json(200, {target, ...await previewSkill(skill, skillRoot(target))});
+              return json(200, {installed: true, target, ...await installSkill(skill, skillRoot(target), body)});
+            } catch (error) {
+              if (!(error instanceof SkillInstallError)) throw error;
+              return json(error.status, {error: error.message, ...error.details});
+            }
           }
           if(req.method==='POST'&&match[2]==='regenerate'){
             if(job.engine!=='local'||!job.report||['queued','running'].includes(job.status)||

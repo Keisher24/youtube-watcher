@@ -323,6 +323,18 @@ details.more[open] summary::before { transform: rotate(90deg) translateY(2px); }
 .skill-card h3 { font-size: 17px; }
 .skill-card p { margin: 6px 0 0; max-width: 600px; font-size: 14px; }
 .skill-card .toolbar { margin: 0; }
+.skill-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 48px); color: var(--ink); overflow-y: auto; }
+.skill-dialog[open] { display: flex; flex-direction: column; gap: 14px; }
+.skill-dialog::backdrop { background: rgb(0 0 0 / 50%); }
+.skill-dialog > * { flex: none; margin: 0; }
+.skill-dialog .hint { overflow-wrap: anywhere; }
+.skill-dialog ul { margin: 6px 0; padding-left: 20px; }
+.skill-dialog pre {
+  flex: 1 1 320px; min-height: 160px; padding: 16px; overflow: auto; overscroll-behavior: contain; border-radius: var(--radius);
+  background: var(--surface-2); font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.skill-dialog mark { padding: 0 4px; border-radius: 4px; background: var(--bad); color: var(--surface); }
+.skill-dialog .toolbar { justify-content: flex-end; }
 .tabs { display: inline-flex; gap: 4px; margin-bottom: 20px; padding: 4px; border-radius: var(--pill); background: var(--surface-2); }
 .tabs button { min-height: 36px; padding: 6px 18px; border: 0; border-radius: var(--pill); background: none; font-size: 14px; font-weight: 600; color: var(--ink-2); }
 .tabs button:hover { color: var(--ink); }
