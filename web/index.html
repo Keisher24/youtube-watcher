@@ -20,17 +20,9 @@
     </nav>
     <div class="sidebar-label">Recent</div>
     <div class="recent" id="recentRuns"></div>
-    <div class="theme-box">
-      <p>Theme <span id="themeName"></span></p>
-      <div class="themes" role="group" aria-label="Color theme">
-        <button data-theme="light" aria-label="Light" title="Light"></button>
-        <button data-theme="dark" aria-label="Dark" title="Dark"></button>
-        <button data-theme="beige" aria-label="Beige" title="Beige"></button>
-        <button data-theme="bubblegum" aria-label="Bubblegum" title="Bubblegum"></button>
-        <button data-theme="mint" aria-label="Mint" title="Mint"></button>
-        <button data-theme="grape" aria-label="Grape" title="Grape"></button>
-        <button data-theme="sunny" aria-label="Sunny" title="Sunny"></button>
-      </div>
+    <div class="themes" role="group" aria-label="Appearance">
+      <button data-theme="light">Light</button>
+      <button data-theme="dark">Dark</button>
     </div>
   </aside>
   <main>
@@ -39,7 +31,7 @@
       <span class="crumb">Workspace</span><strong id="currentPage"></strong>
       <button id="localStatus" class="link"></button>
     </div>
-    <div id="page" tabindex="-1"></div>
+    <div class="scroll"><div id="page" tabindex="-1"></div></div>
   </main>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>

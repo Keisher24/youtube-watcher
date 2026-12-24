@@ -9,7 +9,6 @@ function applyTheme(name) {
   const root = document.documentElement;
   root.toggleAttribute('data-switching', true);
   root.dataset.theme = name;
-  $('#themeName').textContent = $(`button[data-theme="${name}"]`).title;
   $$('button[data-theme]').forEach(button => {
     button.setAttribute('aria-pressed', button.dataset.theme === name);
   });
@@ -190,7 +189,7 @@ function navigate(page) {
   state.run = null;
   render();
   $('#page').focus({preventScroll: true});
-  window.scrollTo(0, 0);
+  $('.scroll').scrollTop = 0;
 }
 function render() {
   ({create: renderCreate, shortForm: renderShortForm, library: renderLibrary, settings: renderSettings, result: renderResult})[state.page]?.();
@@ -266,7 +265,7 @@ function mascot(mood = 'idle') {
 }
 const equalizer = `<svg class="equalizer" aria-hidden="true" viewBox="0 0 400 240" preserveAspectRatio="xMaxYMax slice">${
   [40, 84, 60, 128, 96, 170, 132, 206, 150, 110].map((h, i) => `<rect x="${i * 40 + 6}" y="${240 - h}" width="28" height="${h + 20}" rx="14"/>`).join('')}</svg>`;
-const tags = r => `<div class="tags">${r.modes.map(id => `<span class="tag" data-fmt="${esc(id)}">${esc(modeName(id))}</span>`).join('')}</div>`;
+const tags = r => `<div class="tags">${r.modes.map(id => `<span class="tag">${esc(modeName(id))}</span>`).join('')}</div>`;
 
 function renderCreate() {
   const d = state.draft, folders = state.obsidian.folders || [];
@@ -296,7 +295,7 @@ function renderCreate() {
       <section>
         <div class="card-head"><h2>Note formats</h2><span class="hint">Select one or more</span></div>
         <div class="modes">${state.modes.map(m => `
-          <button type="button" class="mode" data-fmt="${m.id}" data-mode="${m.id}" aria-pressed="${state.selectedModes.has(m.id)}">
+          <button type="button" class="mode" data-mode="${m.id}" aria-pressed="${state.selectedModes.has(m.id)}">
             <span class="box" aria-hidden="true"></span>${modeIcon(m.id)}<b>${esc(m.name)}</b><small>${esc(m.description)}</small>
           </button>`).join('')}
         </div>
@@ -520,7 +519,7 @@ function renderLibrary() {
 }
 function runCard(r) {
   return `<button class="row" data-run="${r.id}">
-      <span class="thumb-box" data-fmt="${esc(r.modes[0])}"><img class="thumb" src="${thumb(r)}" alt="" loading="lazy"></span>
+      <span class="thumb-box"><img class="thumb" src="${thumb(r)}" alt="" loading="lazy"></span>
       <div class="row-text">
         <h3>${esc(titleOf(r))}</h3>
         <div class="meta">${[r.channel, dateOf(r.createdAt), engineOf(r)].filter(Boolean).map(esc).join(' · ')}</div>
@@ -549,7 +548,7 @@ async function openRun(id) {
     state.page = 'result';
     state.tab = 'notes';
     render();
-    window.scrollTo(0, 0);
+    $('.scroll').scrollTop = 0;
   } catch (e) { toast(e.message); }
 }
 const frameList = r => [...(r.report || '').matchAll(/- `([^`]+\.(?:jpg|png))` \(t=([^,)]+)/g)];
@@ -568,7 +567,7 @@ function renderResult() {
   $('#page').innerHTML = `
   <button class="back" id="back">← Library</button>
   <header class="result-head">
-    <span class="thumb-box" data-fmt="${esc(r.modes[0])}"><img class="thumb" src="${thumb(r)}" alt=""></span>
+    <span class="thumb-box"><img class="thumb" src="${thumb(r)}" alt=""></span>
     <div>
       <h1>${esc(titleOf(r))}</h1>
       <div class="meta">${[r.channel, dateOf(r.createdAt), engineOf(r)].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join('')}${statusPill(r)}</div>
