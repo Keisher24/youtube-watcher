@@ -25,6 +25,7 @@ from urllib.request import Request, urlopen
 
 from config import load_api_key, ConfigError
 from runtime import configure_stdio, run_text
+from stage_timing import StageRecorder
 from transcribe import Segments, normalize_segments
 
 
@@ -349,18 +350,23 @@ def transcribe_video(
     audio_out: Path,
     backend: str | None = None,
     api_key: str | None = None,
+    stages: StageRecorder | None = None,
 ) -> tuple[list[dict], str]:
     """Run the full flow: extract audio → upload → parse segments.
 
     Returns (segments, backend_used). Raises SystemExit on any failure.
     """
+    stages = stages or StageRecorder()
     if api_key is not None and backend is None:
         raise SystemExit("An API key requires an explicit groq or openai backend.")
     if backend == "whisperx":
         if api_key is not None:
             raise SystemExit("WhisperX does not accept an API key.")
         from local_whisperx import transcribe_audio
-        segments = transcribe_audio(extract_audio(video_path, audio_out))
+        with stages.stage("audioExtraction"):
+            audio_path = extract_audio(video_path, audio_out)
+        with stages.stage("transcription"):
+            segments = transcribe_audio(audio_path)
         return segments, "whisperx"
     if backend not in (None, "groq", "openai"):
         raise SystemExit("Unknown transcription backend.")
@@ -378,30 +384,32 @@ def transcribe_video(
         )
 
     print(f"[watch] extracting audio for Whisper ({backend})…", file=sys.stderr)
-    audio_path = extract_audio(video_path, audio_out)
+    with stages.stage("audioExtraction"):
+        audio_path = extract_audio(video_path, audio_out)
     audio_bytes = audio_path.stat().st_size
 
     def transcribe_one(path: Path) -> list[dict]:
         return _transcribe_file(backend, api_key, path)
 
-    if audio_bytes <= MAX_UPLOAD_BYTES:
-        print(
-            f"[watch] audio: {audio_bytes / 1024:.0f} kB — uploading to {backend} Whisper…",
-            file=sys.stderr,
-        )
-        segments = transcribe_one(audio_path)
-    else:
-        duration = audio_duration(audio_path)
-        plan = plan_chunks(duration, audio_bytes, MAX_UPLOAD_BYTES - 64_000)
-        print(
-            f"[watch] audio: {audio_bytes / (1024 * 1024):.0f} MB exceeds "
-            f"{MAX_UPLOAD_BYTES // (1024 * 1024)} MB — splitting into {len(plan)} chunks…",
-            file=sys.stderr,
-        )
-        chunks = split_audio(audio_path, audio_out.parent / "chunks", plan)
-        if any(path.stat().st_size > MAX_UPLOAD_BYTES for path, _ in chunks):
-            raise SystemExit("A split audio chunk exceeds the upload budget; no chunks were uploaded.")
-        segments = transcribe_chunks(chunks, transcribe_one)
+    with stages.stage("transcription"):
+        if audio_bytes <= MAX_UPLOAD_BYTES:
+            print(
+                f"[watch] audio: {audio_bytes / 1024:.0f} kB — uploading to {backend} Whisper…",
+                file=sys.stderr,
+            )
+            segments = transcribe_one(audio_path)
+        else:
+            duration = audio_duration(audio_path)
+            plan = plan_chunks(duration, audio_bytes, MAX_UPLOAD_BYTES - 64_000)
+            print(
+                f"[watch] audio: {audio_bytes / (1024 * 1024):.0f} MB exceeds "
+                f"{MAX_UPLOAD_BYTES // (1024 * 1024)} MB — splitting into {len(plan)} chunks…",
+                file=sys.stderr,
+            )
+            chunks = split_audio(audio_path, audio_out.parent / "chunks", plan)
+            if any(path.stat().st_size > MAX_UPLOAD_BYTES for path, _ in chunks):
+                raise SystemExit("A split audio chunk exceeds the upload budget; no chunks were uploaded.")
+            segments = transcribe_chunks(chunks, transcribe_one)
 
     if not segments:
         print("[watch] Whisper detected no speech", file=sys.stderr)
