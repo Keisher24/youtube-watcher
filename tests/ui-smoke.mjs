@@ -44,8 +44,14 @@ try {
     await page.setViewportSize({width, height});
     await page.mouse.move(0, 0);
     assert.equal(await page.locator('.shell').count(), 1);
-    await page.evaluate(() => window.scrollTo(0, 0));
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name);
+    await page.evaluate(() => { document.querySelector('.scroll').scrollTop = 0; });
+    assert.ok(await page.evaluate(() => [document.documentElement, document.querySelector('.scroll')]
+      .every(el => el.scrollWidth <= el.clientWidth)), name);
+    // Only the content area may scroll, never the window.
+    assert.ok(await page.evaluate(() => {
+      window.scrollTo(0, 500);
+      return window.scrollY === 0 && document.documentElement.scrollHeight <= innerHeight;
+    }), name + ' window stays put');
     if (process.env.SHOTS) {
       await page.waitForTimeout(300);
       await page.screenshot({path: path.join(process.env.SHOTS, name + '.png'), fullPage: true, animations: 'disabled'});
@@ -63,14 +69,28 @@ try {
     await image.decode();
     return image.naturalWidth > 0 && getComputedStyle(element).backgroundImage.includes(image.src);
   }, favicon));
-  for (const theme of ['light', 'dark', 'beige']) {
+  for (const theme of ['light', 'dark']) {
     await click('button[data-theme=' + theme + ']');
+    assert.ok(await page.evaluate(() => {
+      const probe = document.body.appendChild(document.createElement('i'));
+      probe.style.color = 'var(--surface)';
+      const expected = getComputedStyle(probe).color;
+      probe.remove();
+      return getComputedStyle(document.querySelector('.mode[aria-pressed=false]')).backgroundColor === expected;
+    }), theme + ' applies at once');
     await shot(theme + '-desktop', 1440, 900);
     await shot(theme + '-tablet', 768, 1024);
     await shot(theme + '-mobile', 390, 844);
   }
   await click('button[data-theme=light]');
   await shot('compact', 1024, 768);
+  assert.ok(await page.evaluate(() => {
+    const area = document.querySelector('.scroll');
+    area.scrollTop = 200;
+    const moved = area.scrollTop > 0;
+    area.scrollTop = 0;
+    return moved;
+  }), 'content scrolls');
   await click('#toggleNav');
   assert.equal(await page.isVisible('.sidebar'), false);
   await click('#toggleNav');

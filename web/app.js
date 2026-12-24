@@ -6,13 +6,21 @@ if (!native) history.replaceState(null, '', location.pathname);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
 
 function applyTheme(name) {
-  document.documentElement.dataset.theme = name;
+  const root = document.documentElement;
+  root.toggleAttribute('data-switching', true);
+  root.dataset.theme = name;
   $$('button[data-theme]').forEach(button => {
     button.setAttribute('aria-pressed', button.dataset.theme === name);
   });
+  // Reading every style applies the new colors before transitions come back on.
+  $$('*').forEach(el => getComputedStyle(el).color);
+  root.removeAttribute('data-switching');
 }
 let theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-try { theme = localStorage.getItem('watcher-theme') || theme; } catch {}
+try {
+  const saved = localStorage.getItem('watcher-theme');
+  if ($$('button[data-theme]').some(button => button.dataset.theme === saved)) theme = saved;
+} catch {}
 applyTheme(theme);
 $$('button[data-theme]').forEach(button => button.onclick = () => {
   applyTheme(button.dataset.theme);
@@ -181,7 +189,7 @@ function navigate(page) {
   state.run = null;
   render();
   $('#page').focus({preventScroll: true});
-  window.scrollTo(0, 0);
+  $('.scroll').scrollTop = 0;
 }
 function render() {
   ({create: renderCreate, shortForm: renderShortForm, library: renderLibrary, settings: renderSettings, result: renderResult})[state.page]?.();
@@ -242,23 +250,33 @@ toggle.onclick = () => {
   toggle.setAttribute('aria-expanded', String(!collapsed));
 };
 
-// A decorative stack of Bézier curves, drawn locally in all three themes.
-function watchHeader(title, description) {
-  const lines = Array.from({length: 21}, (_, i) =>
-    `<path d="M0 46 C90 46 96 ${8+i*4} 158 ${38+i} S231 ${-40+i*6} 288 ${25+i*2} S361 ${50-i*2} 420 45"/>`);
-  return `<header class="page-head watch-head"><div><h1>${title}</h1><p>${description}</p></div>
-    <svg aria-hidden="true" viewBox="0 0 420 94">${lines.join('')}</svg></header>`;
+// Blip, the play-button mascot. Moods: idle, happy (valid link), busy (processing), sleepy (nothing here).
+function mascot(mood = 'idle') {
+  return `<svg class="mascot" data-mood="${mood}" aria-hidden="true" viewBox="0 0 168 136">
+    <rect class="bar" x="4" y="52" width="10" height="30" rx="5"/><rect class="bar" x="21" y="38" width="12" height="58" rx="6"/>
+    <rect class="bar" x="135" y="38" width="12" height="58" rx="6"/><rect class="bar" x="154" y="52" width="10" height="30" rx="5"/>
+    <path class="foot" d="M60 114h14v10a7 7 0 0 1-14 0zM94 114h14v10a7 7 0 0 1-14 0z"/>
+    <path class="body" d="M42 56Q42 14 84 14T126 56V78Q126 120 84 120T42 78Z"/>
+    <circle class="cheek" cx="58" cy="74" r="7"/><circle class="cheek" cx="110" cy="74" r="7"/>
+    <ellipse class="eye" cx="66" cy="55" rx="6" ry="8"/><ellipse class="eye" cx="102" cy="55" rx="6" ry="8"/>
+    <path class="lid up" d="M58 58q8-11 16 0M94 58q8-11 16 0"/><path class="lid down" d="M58 54q8 8 16 0M94 54q8 8 16 0"/>
+    <path class="play" d="M75 73q0-6 5-3l17 10q5 3 0 6L80 96q-5 3-5-3z"/>
+  </svg>`;
 }
+const equalizer = `<svg class="equalizer" aria-hidden="true" viewBox="0 0 400 240" preserveAspectRatio="xMaxYMax slice">${
+  [40, 84, 60, 128, 96, 170, 132, 206, 150, 110].map((h, i) => `<rect x="${i * 40 + 6}" y="${240 - h}" width="28" height="${h + 20}" rx="14"/>`).join('')}</svg>`;
+const tags = r => `<div class="tags">${r.modes.map(id => `<span class="tag">${esc(modeName(id))}</span>`).join('')}</div>`;
 
 function renderCreate() {
   const d = state.draft, folders = state.obsidian.folders || [];
   if (d.outputType === 'obsidian' && !folders.includes(d.folder)) d.folder = '';
   $('#page').innerHTML = `
-  ${watchHeader('YouTube Watch', 'Turn a video into notes you can use.')}
   ${!state.status.local?.ready ? '<div class="notice warn stack">Local video processing isn’t set up yet. <button type="button" class="link" data-go="settings">Set it up</button></div>' : ''}
   <form id="createForm" class="create" autocomplete="off">
-    <div>
-      <section class="card">
+    <section class="hero">${equalizer}
+      <div>
+        <h1>What are we watching?</h1>
+        <p class="lead">Turn a video into notes you can use.</p>
         <label class="label" for="videoUrl">YouTube link</label>
         <div class="url-row">${modeIcon('link')}
           <input id="videoUrl" name="url" type="url" required placeholder="Paste a YouTube URL" value="${esc(d.url)}">
@@ -270,8 +288,11 @@ function renderCreate() {
             <label>End<input name="end" placeholder="End of video" value="${esc(d.end)}"></label>
           </div>
         </details>
-      </section>
-      <section class="card">
+      </div>
+      ${mascot()}
+    </section>
+    <div class="create-main">
+      <section>
         <div class="card-head"><h2>Note formats</h2><span class="hint">Select one or more</span></div>
         <div class="modes">${state.modes.map(m => `
           <button type="button" class="mode" data-mode="${m.id}" aria-pressed="${state.selectedModes.has(m.id)}">
@@ -279,7 +300,7 @@ function renderCreate() {
           </button>`).join('')}
         </div>
       </section>
-      <section class="card">
+      <section>
         <div class="field">
           <label class="label" for="goal">Your goal <small>Recommended</small></label>
           <input id="goal" name="goal" maxlength="2000" placeholder="What would you like to learn or apply?" value="${esc(d.goal)}">
@@ -288,7 +309,7 @@ function renderCreate() {
       </section>
     </div>
     <aside class="card side">
-      <h2>${modeIcon('settings')} Analysis options</h2>
+      <h2>Analysis options</h2>
       <div class="field">
         <span class="field-label">AI provider</span>
         <div class="segmented" role="radiogroup" aria-label="AI provider">${PROVIDERS.map(id => `
@@ -372,6 +393,8 @@ function createBlocker() {
 function updateCreate() {
   const d = state.draft, note = $('#providerNote');
   if (!note) return;
+  const link = $('#videoUrl');
+  $('.hero .mascot').dataset.mood = link.value.trim() && link.validity.valid ? 'happy' : 'idle';
   const visualMode = ['playbook', 'trading'].some(id => state.selectedModes.has(id));
   const hint = $('#visualHint');
   hint.hidden = !visualMode;
@@ -423,9 +446,12 @@ function renderShortForm() {
   const analysis = PROVIDERS.includes(state.defaultAnalysis) && providerReady(state.defaultAnalysis)
     ? state.defaultAnalysis : PROVIDERS.find(providerReady);
   const localReady = Boolean(state.status.local?.ready);
+  const clips = state.runs.filter(r => r.kind === 'short-form').slice(-3).reverse();
   $('#page').innerHTML = `
-    ${watchHeader('Reels &amp; TikTok', 'Turn a short clip into a practical lesson.')}
-    <form id="shortForm" class="card stack" autocomplete="off">
+    <section class="hero">${equalizer}
+    <form id="shortForm" autocomplete="off">
+      <h1>Got a clip worth keeping?</h1>
+      <p class="lead">Turn a Reel or TikTok into a practical lesson.</p>
       <label class="label" for="shortFormUrl">Instagram Reel or TikTok link</label>
       <div class="url-row">${modeIcon('link')}
         <input id="shortFormUrl" name="url" type="url" required placeholder="https://www.instagram.com/reel/…" value="${esc(state.shortFormUrl)}">
@@ -437,7 +463,11 @@ function renderShortForm() {
           ? 'Connect Codex or Claude to analyze clips. <button type="button" class="link" id="shortFormSettings">Open Settings</button>'
           : `Analyzes with ${LABEL[analysis]} and saves the lesson in Library.`}</p>
       <button class="button primary" type="submit" ${!localReady || !analysis || state.busy ? 'disabled' : ''}>Analyze clip</button>
-    </form>`;
+    </form>
+    ${mascot()}
+    </section>
+    ${clips.length ? `<section class="recent-clips"><h2>Recent clips</h2><div class="list">${clips.map(runCard).join('')}</div></section>` : ''}`;
+  $$('.recent-clips [data-run]').forEach(el => el.onclick = () => openRun(el.dataset.run));
   const form = $('#shortForm'), field = $('#shortFormUrl');
   const settingsButton = $('#shortFormSettings');
   if (settingsButton) settingsButton.onclick = () => navigate('settings');
@@ -487,22 +517,24 @@ function renderLibrary() {
   $('#librarySearch').oninput = e => { state.filter = e.target.value; libraryResults(); };
   libraryResults();
 }
+function runCard(r) {
+  return `<button class="row" data-run="${r.id}">
+      <span class="thumb-box"><img class="thumb" src="${thumb(r)}" alt="" loading="lazy"></span>
+      <div class="row-text">
+        <h3>${esc(titleOf(r))}</h3>
+        <div class="meta">${[r.channel, dateOf(r.createdAt), engineOf(r)].filter(Boolean).map(esc).join(' · ')}</div>
+        ${tags(r)}
+      </div>
+      ${statusPill(r)}
+    </button>`;
+}
 function libraryResults() {
   const q = state.filter.trim().toLowerCase();
   const runs = [...state.runs].reverse()
     .filter(r => state.source === 'all' || (r.kind === 'short-form' ? 'shortForm' : 'create') === state.source)
     .filter(r => `${r.title || ''} ${r.channel || ''} ${r.videoId} ${modeNames(r.modes)} ${r.goal || ''}`.toLowerCase().includes(q));
-  $('#libraryResults').innerHTML = runs.length ? `<div class="list">${runs.map(r => `
-    <button class="row" data-run="${r.id}">
-      <img class="thumb" src="${thumb(r)}" alt="" loading="lazy">
-      <div>
-        <h3>${esc(titleOf(r))}</h3>
-        <div class="meta">${[r.channel, dateOf(r.createdAt), engineOf(r)].filter(Boolean).map(esc).join(' · ')}</div>
-        <div class="tags">${r.modes.map(id => `<span class="tag">${esc(modeName(id))}</span>`).join('')}</div>
-      </div>
-      ${statusPill(r)}
-    </button>`).join('')}</div>`
-    : `<div class="empty">${modeIcon('library')}<h2>${state.runs.length ? 'No matches' : 'No videos yet'}</h2><p>${state.runs.length ? 'Try a different search or source.' : 'Analyze a video and it will show up here.'}</p>${state.runs.length ? '' : '<button class="button" data-go="create">New video</button>'}</div>`;
+  $('#libraryResults').innerHTML = runs.length ? `<div class="list">${runs.map(runCard).join('')}</div>`
+    : `<div class="empty">${mascot('sleepy')}<h2>${state.runs.length ? 'No matches' : 'No videos yet'}</h2><p>${state.runs.length ? 'Try a different search or source.' : 'Analyze a video and it will show up here.'}</p>${state.runs.length ? '' : '<button class="button" data-go="create">New video</button>'}</div>`;
   $$('[data-run]', $('#libraryResults')).forEach(el => el.onclick = () => openRun(el.dataset.run));
   $$('[data-go]', $('#libraryResults')).forEach(el => el.onclick = () => navigate(el.dataset.go));
   hideBrokenThumbs($('#libraryResults'));
@@ -516,7 +548,7 @@ async function openRun(id) {
     state.page = 'result';
     state.tab = 'notes';
     render();
-    window.scrollTo(0, 0);
+    $('.scroll').scrollTop = 0;
   } catch (e) { toast(e.message); }
 }
 const frameList = r => [...(r.report || '').matchAll(/- `([^`]+\.(?:jpg|png))` \(t=([^,)]+)/g)];
@@ -535,11 +567,11 @@ function renderResult() {
   $('#page').innerHTML = `
   <button class="back" id="back">← Library</button>
   <header class="result-head">
-    <img class="thumb" src="${thumb(r)}" alt="">
+    <span class="thumb-box"><img class="thumb" src="${thumb(r)}" alt=""></span>
     <div>
       <h1>${esc(titleOf(r))}</h1>
       <div class="meta">${[r.channel, dateOf(r.createdAt), engineOf(r)].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join('')}${statusPill(r)}</div>
-      <div class="tags">${r.modes.map(id => `<span class="tag">${esc(modeName(id))}</span>`).join('')}</div>
+      ${tags(r)}
       ${r.goal ? `<p class="goal hint"><strong>Goal:</strong> ${esc(r.goal)}</p>` : ''}
       <div class="toolbar">
         <button class="button small" id="openSource">Open video ↗</button>
@@ -552,7 +584,7 @@ function renderResult() {
     </div>
   </header>
   <div class="stack">
-    ${pending ? `<div class="progress"><div class="spinner" aria-hidden="true"></div><div><strong id="progressStage">${esc(r.stage)}</strong><p>Long videos and local transcription can take several minutes. You can keep using the app.</p></div></div>` : ''}
+    ${pending ? `<div class="progress">${mascot('busy')}<div><strong id="progressStage">${esc(r.stage)}</strong><p>Long videos and local transcription can take several minutes. You can keep using the app.</p></div></div>` : ''}
     ${r.error ? `<div class="error-box">${esc(r.error)}</div>` : ''}
     ${timingsOf(r)}
     ${r.note ? `<div class="notice"><span>Saved to Obsidian: <strong>${esc(r.note.path)}</strong></span><button class="link" id="openNote">Open in Obsidian ↗</button></div>` : ''}
@@ -654,8 +686,32 @@ function renderResultBody() {
     return;
   }
   const text = r.content || r.report;
-  body.innerHTML = text ? `<article class="markdown">${markdown(text, r.url, r)}</article>`
+  body.innerHTML = text ? `<div class="reading"><article class="markdown">${markdown(text, r.url, r)}</article></div>`
     : `<p class="hint">${PENDING.includes(r.status) ? 'Your notes will appear here when processing finishes.' : 'No notes are available for this video.'}</p>`;
+  contents(body);
+}
+// Long notes get a clickable outline built from their section headings.
+function contents(body) {
+  const headings = $$('.markdown h2', body);
+  if (headings.length < 3) return;
+  const nav = document.createElement('nav');
+  nav.className = 'toc';
+  nav.setAttribute('aria-label', 'In these notes');
+  nav.innerHTML = '<p>In these notes</p>';
+  for (const heading of headings) {
+    const button = document.createElement('button');
+    const label = heading.cloneNode(true);
+    $$('.ts', label).forEach(stamp => stamp.remove());
+    button.textContent = label.textContent.trim() || heading.textContent;
+    button.onclick = () => {
+      const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      heading.tabIndex = -1;
+      heading.focus({preventScroll: true});
+      heading.scrollIntoView({behavior: still ? 'auto' : 'smooth'});
+    };
+    nav.append(button);
+  }
+  $('.reading', body).append(nav);
 }
 
 /* ---------- Markdown ---------- */

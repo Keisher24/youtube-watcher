@@ -12,7 +12,6 @@
 <div class="shell">
   <aside class="sidebar" id="sidebar">
     <a class="brand" href="#" aria-label="YT Watcher home"><span class="brand-mark" aria-hidden="true"></span>YT Watcher</a>
-    <div class="sidebar-label">Workspace</div>
     <nav aria-label="Main navigation">
       <button class="nav-item" data-page="create" id="newRun">YouTube Watch <kbd>⌘N</kbd></button>
       <button class="nav-item" data-page="shortForm">Reels &amp; TikTok</button>
@@ -24,7 +23,6 @@
     <div class="themes" role="group" aria-label="Appearance">
       <button data-theme="light">Light</button>
       <button data-theme="dark">Dark</button>
-      <button data-theme="beige">Beige</button>
     </div>
   </aside>
   <main>
@@ -33,7 +31,7 @@
       <span class="crumb">Workspace</span><strong id="currentPage"></strong>
       <button id="localStatus" class="link"></button>
     </div>
-    <div id="page" tabindex="-1"></div>
+    <div class="scroll"><div id="page" tabindex="-1"></div></div>
   </main>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
