@@ -12,12 +12,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-from config import (CONFIG_DIR, CONFIG_FILE, ConfigError, DETAILS, ENGINES, get_config,
+from config import (CONFIG_DIR, CONFIG_FILE, ConfigError, DETAILS, ENGINES, WHISPERX_VERSION, get_config,
                     load_api_key, load_gemini_key, read_env_file, resolve_engine, write_settings)
 from runtime import configure_stdio, diagnostic, run_text
 
 REQUIRED_BINARIES = ['ffmpeg', 'ffprobe', 'yt-dlp']
-WHISPERX_VERSION = '3.8.6'
 _PERM_WARNED: set[str] = set()
 ENV_TEMPLATE = '''# /watch configuration. No shell interpolation; last assignment wins.
 # Native captions always come first. Optional fallback: auto|whisperx|groq|openai|none.

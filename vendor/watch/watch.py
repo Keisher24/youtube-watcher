@@ -19,7 +19,8 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).parent.resolve()
 sys.path.insert(0, str(SCRIPT_DIR))
 
-from config import ConfigError, frame_cap, get_config, load_gemini_key, resolve_engine  # noqa: E402
+import evidence  # noqa: E402
+from config import WHISPERX_VERSION, ConfigError, frame_cap, get_config, load_gemini_key, resolve_engine  # noqa: E402
 import gemini  # noqa: E402
 from download import download, fetch_captions, is_url, auth_args, reuse_youtube_media  # noqa: E402
 from frames import MAX_FPS, auto_fps, auto_fps_focus, extract_at_timestamps, extract_keyframes, extract_scene_or_uniform, format_time, get_metadata, merge_frames, parse_time, parse_timestamps, validate_controls  # noqa: E402
@@ -94,7 +95,8 @@ def run_gemini(args, config, key, start_sec, end_sec, auth) -> int:
     return 0
 
 
-def main(*, media_sources=(), video_id=None, stages=None) -> int:
+def main(*, media_sources=(), video_id=None, stages=None, result=None) -> int:
+    """media_sources are folders of earlier runs of the same video. result receives the manifest's path."""
     stages = stages or StageRecorder()
     ap = argparse.ArgumentParser(
         prog="watch",
@@ -185,17 +187,37 @@ def main(*, media_sources=(), video_id=None, stages=None) -> int:
     video_path = None
     visual_error = None
     gaps = []
+    transcript_settings = None
+    audio_only = detail == "transcript" and not cue_timestamps
+    # What a WhisperX transcript depends on. Cloud transcription is never reused.
+    whisperx_settings = {
+        "version": WHISPERX_VERSION, "model": config["whisperx_model"], "device": config["whisperx_device"],
+        "computeType": config["whisperx_compute_type"], "batchSize": str(config["whisperx_batch_size"]),
+        "language": config["whisperx_language"] or "auto"} if backend_choice == "whisperx" else None
 
+    saved, saved_transcript = [], None
     reused_media = None
+    sub_lang = args.sub_lang or config["sub_lang"]
     if url_source:
-        sub_lang = args.sub_lang or config["sub_lang"]
+        settled = transcript_only = False
         if media_sources and video_id:
             with stages.stage("mediaReuse"):
-                reused_media = reuse_youtube_media(args.source, video_id, media_sources, work / "download", sub_lang=sub_lang)
-        if reused_media:
+                saved = evidence.saved_runs(media_sources, video_id)
+                saved_transcript = evidence.find_transcript(saved, sub_lang=sub_lang, whisperx=whisperx_settings)
+                # A saved WhisperX transcript settles it only if that run confirmed there were no captions.
+                settled = bool(saved_transcript) and (saved_transcript[0]["settings"]["kind"] == "captions"
+                                                      or bool(saved_transcript[0].get("captionsChecked")))
+                transcript_only = settled and audio_only and not args.include_description
+                if not transcript_only:
+                    reused_media = reuse_youtube_media(args.source, video_id, media_sources, work / "download", sub_lang=sub_lang)
+        if transcript_only:
+            details = saved_transcript[1]
+            dl["info"] = {"title": details.get("title"), "uploader": details.get("uploader"),
+                          "duration": details.get("durationSeconds"), "live_status": details.get("liveStatus")}
+        elif reused_media:
             print("[watch] Reusing the saved download…", file=sys.stderr)
             dl = reused_media
-            if not dl["subtitle_path"]:
+            if not dl["subtitle_path"] and not settled:
                 print("[watch] Checking for captions for the saved video…", file=sys.stderr)
                 with stages.stage("metadataCaptions"):
                     captions = fetch_captions(args.source, work / "captions", sub_lang=sub_lang, **auth)
@@ -212,12 +234,26 @@ def main(*, media_sources=(), video_id=None, stages=None) -> int:
                     all_segments = parse_vtt(dl["subtitle_path"])
                 track_available = bool(all_segments)
                 track = dl.get("caption_track") or {}
+                transcript_settings = {"kind": "captions", "subLang": sub_lang}
                 transcript_source = (f"captions ({track.get('language', 'unknown')}, "
                                      f"{track.get('kind', 'unknown')}, {track.get('provenance', 'unknown')})")
             except (OSError, ValueError) as exc:
                 errors.append(f"Caption parsing failed: {exc}")
 
-    audio_only = detail == "transcript" and not cue_timestamps
+    captions_checked = url_source and not errors and not dl.get("caption_track")
+    transcribed_by = None
+    transcript_reused = bool(reused_media and track_available and reused_media["subtitle_path"])
+    if not track_available and saved_transcript:
+        print("[watch] Reusing the saved transcript…", file=sys.stderr)
+        record = saved_transcript[0]
+        all_segments = evidence.segments_of(record)
+        track_available = transcript_reused = True
+        transcript_source, transcript_settings = record["label"], record["settings"]
+        if transcript_settings["kind"] == "captions":
+            dl["caption_track"] = record.get("captions")
+        else:
+            transcribed_by = "whisperx"
+
     # Captions are assessed before range filtering: a quiet interval is not a missing track.
     need_media = not (audio_only and (track_available or backend_choice == "none") and url_source)
     if need_media and reused_media:
@@ -267,11 +303,49 @@ def main(*, media_sources=(), video_id=None, stages=None) -> int:
         fps = min(args.fps, MAX_FPS)
         target = max(1, int(round(fps * effective_duration)))
 
+    source_info = dl.get("info") or {}
+    manifest = {
+        "source": {"videoId": video_id, "url": args.source, "title": evidence.one_line(source_info.get("title")),
+                   "uploader": evidence.one_line(source_info.get("uploader"), 200),
+                   "durationSeconds": full_duration or None, "liveStatus": source_info.get("live_status")},
+        "media": {"fingerprint": None, "width": meta.get("width"), "height": meta.get("height"), "codec": meta.get("codec"),
+                  "hasVideo": bool(meta.get("has_video")), "hasAudio": bool(meta.get("has_audio"))},
+        "range": {"focused": focused, "startSeconds": effective_start, "endSeconds": effective_end or None},
+        "detail": detail, "frames": {"settings": None, "facts": {}, "items": []}, "transcript": None, "errors": 0,
+    }
+
+    def save_manifest() -> bool:
+        """Evidence stays usable through the report if this fails, so a failure is not fatal."""
+        try:
+            manifest["errors"] = len(errors)
+            evidence.save(work, manifest)
+            return True
+        except (OSError, ValueError, TypeError) as exc:
+            print(f"[watch] The evidence record could not be saved ({type(exc).__name__}).", file=sys.stderr)
+            return False
+
+    # Cue frames are chosen by hand for one question, so only the regular selection is reused.
+    frame_settings = None
+    if url_source and video_path and meta.get("has_video") and detail != "transcript" and not cue_timestamps:
+        try:
+            manifest["media"]["fingerprint"] = evidence.fingerprint(video_path)
+            frame_settings = {"detail": detail, "maxWidth": args.resolution, "maxFrames": max_frames,
+                              "startSeconds": start_sec, "endSeconds": effective_end or end_sec,
+                              "fps": round(fps, 9), "target": target, "dedup": not args.no_dedup}
+        except OSError:
+            pass
     frames, cue_frames = [], []
     frame_meta = {"engine": "none", "candidate_count": 0, "selected_count": 0, "fallback": False}
     cue_meta = {}
     detail_budget = max_frames
-    if video_path and meta.get("has_video", bool(meta.get("width"))):
+    earlier = None
+    if frame_settings and saved:
+        with stages.stage("mediaReuse"):
+            earlier = evidence.reuse_frames(saved, frame_settings, manifest["media"]["fingerprint"], work / "frames")
+    if earlier:
+        print("[watch] Reusing the saved frames…", file=sys.stderr)
+        frames, frame_meta = earlier
+    elif video_path and meta.get("has_video", bool(meta.get("width"))):
         if detail != "transcript" or cue_timestamps:
             print("[watch] Extracting frames from the selected range…", file=sys.stderr)
         try:
@@ -296,9 +370,15 @@ def main(*, media_sources=(), video_id=None, stages=None) -> int:
         visual_error = "No video stream; visual evidence is unavailable."
     if cue_frames:
         frames = merge_frames(frames, cue_frames)
+    if frames:
+        try:
+            manifest["frames"] = {"settings": frame_settings, "facts": frame_meta,
+                                  "items": evidence.describe_frames(work, frames, format_time)}
+            save_manifest()  # A long transcription may follow. Resuming after a stop there keeps these frames.
+        except (OSError, ValueError) as exc:
+            print(f"[watch] The frames could not be recorded ({type(exc).__name__}).", file=sys.stderr)
 
     transcript_state = "missing"
-    transcribed_by = None
     if not track_available and backend_choice != "none" and video_path and meta.get("has_audio"):
         backend, api_key = ("whisperx", None) if backend_choice == "whisperx" else load_api_key(None if backend_choice == "auto" else backend_choice)
         if backend:
@@ -306,6 +386,7 @@ def main(*, media_sources=(), video_id=None, stages=None) -> int:
                 print("[watch] Transcribing audio…", file=sys.stderr)
                 all_segments, used_backend = transcribe_video(video_path, work / "audio.mp3", backend=backend, api_key=api_key, stages=stages)
                 transcribed_by = used_backend
+                transcript_settings = {"kind": "whisperx", **whisperx_settings} if used_backend == "whisperx" and whisperx_settings else None
                 gaps = getattr(all_segments, "gaps", [])
                 track_available = True
                 transcript_state = "no speech" if not all_segments else "available"
@@ -328,6 +409,13 @@ def main(*, media_sources=(), video_id=None, stages=None) -> int:
     transcript_text = format_transcript(transcript_segments)
     if track_available:
         transcript_state = "available" if transcript_segments else ("no speech in selected range" if focused and all_segments else "no speech")
+    if track_available:
+        manifest["transcript"] = {
+            "settings": transcript_settings, "label": transcript_source or "captions", "captionsChecked": bool(captions_checked),
+            "captions": dl.get("caption_track") if transcript_settings and transcript_settings["kind"] == "captions" else None,
+            "noSpeech": not all_segments, "gaps": list(gaps), "segments": sorted(all_segments, key=lambda s: s["start"])}
+    if len(manifest["frames"]["items"]) == len(frames) and (frames or track_available) and save_manifest() and result is not None:
+        result["manifest"] = f"{work.name}/{evidence.MANIFEST}"
     for error in errors:
         print(f"[watch] {error}", file=sys.stderr)
 
@@ -338,6 +426,7 @@ def main(*, media_sources=(), video_id=None, stages=None) -> int:
         engine="local", detail=detail,
         media={"source": "none" if not video_path else "reused" if reused_media else "download" if url_source else "local",
                "durationSeconds": full_duration or None},
+        reused={"media": bool(reused_media), "transcript": transcript_reused, "frames": bool(earlier)},
         range={"focused": focused, "startSeconds": effective_start, "endSeconds": effective_end or None},
         transcript={"source": source, "status": transcript_state[:80], "segments": len(all_segments), "segmentsInRange": len(transcript_segments),
                     "captions": {key: str(caption_track.get(key, "unknown"))[:40] for key in ("language", "kind", "provenance")}
@@ -364,10 +453,10 @@ def main(*, media_sources=(), video_id=None, stages=None) -> int:
         print(f"- **Visual status:** {visual_error}")
     if errors:
         print("- **Result:** partial evidence" if frames or transcript_segments else "- **Result:** unavailable evidence")
-    if info.get("title"):
-        print(f"- **Title:** {info['title']}")
-    if info.get("uploader"):
-        print(f"- **Uploader:** {info['uploader']}")
+    # The uploader wrote these. On one line and without backticks they cannot imitate a frame entry or a heading.
+    for label, value in (("Title", evidence.one_line(info.get("title"))), ("Uploader", evidence.one_line(info.get("uploader"), 200))):
+        if value:
+            print(f"- **{label}:** {value}")
     print(f"- **Duration:** {format_time(full_duration)} ({full_duration:.1f}s)")
     if focused:
         print(

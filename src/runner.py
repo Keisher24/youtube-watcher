@@ -40,9 +40,10 @@ def main():
     sys.argv = argv
     report = io.StringIO()
     stages = StageRecorder()
+    result = {}
     with contextlib.redirect_stdout(report):
-        code = watch.main(media_sources=request.get('mediaSources', []), video_id=request.get('videoId'), stages=stages)
-    print(json.dumps({'code': code, 'report': report.getvalue(), 'stages': stages.snapshot()}))
+        code = watch.main(media_sources=request.get('mediaSources', []), video_id=request.get('videoId'), stages=stages, result=result)
+    print(json.dumps({'code': code, 'report': report.getvalue(), 'stages': stages.snapshot(), 'manifest': result.get('manifest')}))
 
 if __name__ == '__main__':
     try:

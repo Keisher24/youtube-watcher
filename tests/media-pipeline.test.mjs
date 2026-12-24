@@ -270,7 +270,7 @@ test('the runner always prints one JSON document, with stages only on a finished
   const missing = await runRunner(t, {url: 'no-such-video.mp4'});
   assert.equal(missing.status, 0, missing.stderr);
   const finished = JSON.parse(missing.stdout);
-  assert.deepEqual(Object.keys(finished).sort(), ['code', 'report', 'stages']);
+  assert.deepEqual(Object.keys(finished).sort(), ['code', 'manifest', 'report', 'stages']);
   assert.equal(finished.code, 1);
   assert.match(finished.report, /Unavailable evidence/);
   assert.equal(finished.stages.schemaVersion, 1);

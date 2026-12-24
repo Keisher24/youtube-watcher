@@ -43,7 +43,7 @@ test('vault discovery, automatic save and manual save use only eligible folders 
         await fs.writeFile(file, 'image-' + n);
         lines.push(`- \`${file}\` (t=00:0${n}, reason=selected)`);
       }
-      return {code: 0, report: lines.join('\n')};
+      return {code: 0, report: ['## Frames', ...lines].join('\n')};
     },
     synthesize: async () => [
       '## Trading', '### Sizing', '<!--frame:2-->', 'Risk table [00:02]',
