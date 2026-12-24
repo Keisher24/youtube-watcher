@@ -102,9 +102,15 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
   function skillRoot(target){
     return target==='claude'?path.join(process.env.CLAUDE_CONFIG_DIR||path.join(homeDir,'.claude'),'skills'):path.join(process.env.CODEX_HOME||path.join(homeDir,'.codex'),'skills');
   }
-  const excluded = new Set(['machine learning crash course', 'finance', 'econ']);
+  // Versions before this setting always hid three folders. Settings saved by those versions keep
+  // hiding them until the user edits the list. A fresh install hides nothing.
+  if (!Array.isArray(settings.obsidianExcluded)) {
+    const upgraded = await fs.access(path.join(dataDir, 'settings.json')).then(() => true, () => false);
+    settings.obsidianExcluded = upgraded ? ['Machine Learning Crash Course', 'Finance', 'Econ'] : [];
+  }
   async function obsidianStatus() {
     const vault = settings.obsidianVault;
+    const excluded = new Set(settings.obsidianExcluded.map(name => String(name).trim().toLowerCase()));
     let folders = [];
     if (vault) {
       try {
@@ -116,7 +122,7 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
         // The vault can be offline. Preserve its configured path.
       }
     }
-    return {vault, folders};
+    return {vault, folders, excluded: settings.obsidianExcluded};
   }
   const publicJob=({report,content,...j})=>j;
   async function startPython(args,{input,onLog,signal}={}) {
@@ -265,11 +271,12 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
           if(!Array.isArray(body.prompts)||body.prompts.length!==4||body.prompts.some(p=>!p||typeof p.id!=='string'||typeof p.name!=='string'||!p.name.trim()||p.name.length>120||typeof p.text!=='string'||p.text.length>8000)||new Set(body.prompts.map(p=>p.id)).size!==4||body.prompts.some(p=>!PROMPTS.some(d=>d.id===p.id)))return json(400,{error:'Provide four named prompts, each under 8,000 characters.'});
           if(!['local','gemini'].includes(body.defaultEngine))return json(400,{error:'Invalid default engine.'});
           if(body.defaultAnalysis!==undefined&&!['codex','claude','none'].includes(body.defaultAnalysis))return json(400,{error:'Invalid default analysis provider.'});
-          let {obsidianVault=settings.obsidianVault,obsidianFolders=settings.obsidianFolders}=body;
+          let {obsidianVault=settings.obsidianVault,obsidianFolders=settings.obsidianFolders,obsidianExcluded=settings.obsidianExcluded}=body;
           if(typeof obsidianVault!=='string'||obsidianVault.length>1024||(obsidianVault&&!path.isAbsolute(obsidianVault)))return json(400,{error:'Use the full path to your Obsidian vault folder.'});
           if(obsidianVault&&obsidianVault!==settings.obsidianVault){try{if(!(await fs.stat(obsidianVault)).isDirectory())throw Error();}catch{return json(400,{error:'That Obsidian vault folder does not exist.'});}}
           if(!Array.isArray(obsidianFolders)||obsidianFolders.length>40||obsidianFolders.some(f=>!validFolder(f)))return json(400,{error:'Use folder names inside your vault.'});
-          settings={prompts:body.prompts.map(({id,name,text})=>({id,name,text})),defaultEngine:body.defaultEngine,defaultAnalysis:body.defaultAnalysis||settings.defaultAnalysis,obsidianVault,obsidianFolders:[...new Set(obsidianFolders.map(f=>f.trim()))]};await atomic('settings.json',settings);return json(200,{...settings,obsidian:await obsidianStatus()});
+          if(!Array.isArray(obsidianExcluded)||obsidianExcluded.length>40||obsidianExcluded.some(f=>!validFolder(f)))return json(400,{error:'Hide up to 40 folders, using their names inside your vault.'});
+          settings={prompts:body.prompts.map(({id,name,text})=>({id,name,text})),defaultEngine:body.defaultEngine,defaultAnalysis:body.defaultAnalysis||settings.defaultAnalysis,obsidianVault,obsidianFolders:[...new Set(obsidianFolders.map(f=>f.trim()))],obsidianExcluded:[...new Set(obsidianExcluded.map(f=>f.trim()))]};await atomic('settings.json',settings);return json(200,{...settings,obsidian:await obsidianStatus()});
         }
         if(req.method==='POST'&&url.pathname==='/api/runs'){
           let run;try{run=validateRun(body);}catch(e){return json(400,{error:e.message});}

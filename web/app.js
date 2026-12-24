@@ -876,6 +876,9 @@ function renderSettings() {
       <label class="label" for="vaultPath">Vault folder</label>
       <div class="vault-row"><input id="vaultPath" value="${esc(o.vault)}" placeholder="/Users/you/Documents/My Vault"><button class="button" id="saveVault">Save</button></div>
       <p class="hint">Each video becomes a new note named after the video. Existing notes are never changed.</p>
+      <label class="label mt" for="hiddenFolders">Folders to hide <small>One per line</small></label>
+      <div class="vault-row"><textarea id="hiddenFolders" rows="3" aria-describedby="hiddenHint">${esc((o.excluded || []).join('\n'))}</textarea><button class="button" id="saveHidden">Save</button></div>
+      <p class="hint" id="hiddenHint">Hidden folders are not offered when you save a note.</p>
     </section>
     <section class="card">
       <div class="card-head"><h2>Video processing</h2><span class="pill ${local.ready ? 'ok' : 'warn'}">${local.platformError ? 'Unsupported Mac' : local.ready ? 'Ready' : 'Setup needed'}</span></div>
@@ -900,9 +903,19 @@ function renderSettings() {
   $('#defaultEngine').onchange = async e => {
     try { await saveSettings({defaultEngine: e.target.value}); state.draft.engine = state.defaultEngine; saveDraft(); toast('Default updated.'); } catch (error) { toast(error.message); }
   };
-  $('#saveVault').onclick = async () => {
-    try { await saveSettings({obsidianVault: $('#vaultPath').value.trim(), obsidianFolders: []}); renderSettings(); toast('Vault saved. Choose a folder when saving your notes.'); } catch (e) { toast(e.message); }
+  // Both buttons save both fields, so refreshing the page never drops an unsaved edit in the other one.
+  const saveObsidian = message => async () => {
+    try {
+      await saveSettings({
+        obsidianVault: $('#vaultPath').value.trim(), obsidianFolders: [],
+        obsidianExcluded: $('#hiddenFolders').value.split('\n').map(name => name.trim()).filter(Boolean)
+      });
+      renderSettings();
+      toast(message);
+    } catch (e) { toast(e.message); }
   };
+  $('#saveVault').onclick = saveObsidian('Vault saved. Choose a folder when saving your notes.');
+  $('#saveHidden').onclick = saveObsidian('Hidden folders saved.');
   if ($('#installLocal')) $('#installLocal').onclick = async () => {
     if (!$('#setupConsent').checked) { toast('Tick the box to confirm the download first.'); return; }
     try { state.setup = await post('/setup', {consent: true}); renderSettings(); } catch (e) { toast(e.message); }

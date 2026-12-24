@@ -400,6 +400,8 @@ details.more[open] summary::before { transform: rotate(90deg) translateY(2px); }
 .command { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; font-size: 14px; }
 .command code { padding: 6px 10px; border-radius: var(--small); background: var(--surface-2); font: 13px var(--mono); }
 .vault-row { display: flex; gap: 8px; }
+.vault-row textarea { resize: vertical; }
+.vault-row textarea + .button { align-self: flex-start; }
 .log { margin-top: 14px; font-size: 14px; }
 .log pre { max-height: 240px; padding: 14px; overflow: auto; border-radius: var(--control); background: var(--surface-2); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .consent { display: flex; align-items: flex-start; gap: 10px; margin: 16px 0; font-size: 14px; }
