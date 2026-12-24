@@ -12,7 +12,6 @@
 <div class="shell">
   <aside class="sidebar" id="sidebar">
     <a class="brand" href="#" aria-label="YT Watcher home"><span class="brand-mark" aria-hidden="true"></span>YT Watcher</a>
-    <div class="sidebar-label">Workspace</div>
     <nav aria-label="Main navigation">
       <button class="nav-item" data-page="create" id="newRun">YouTube Watch <kbd>⌘N</kbd></button>
       <button class="nav-item" data-page="shortForm">Reels &amp; TikTok</button>
@@ -21,10 +20,17 @@
     </nav>
     <div class="sidebar-label">Recent</div>
     <div class="recent" id="recentRuns"></div>
-    <div class="themes" role="group" aria-label="Appearance">
-      <button data-theme="light">Light</button>
-      <button data-theme="dark">Dark</button>
-      <button data-theme="beige">Beige</button>
+    <div class="theme-box">
+      <p>Theme <span id="themeName"></span></p>
+      <div class="themes" role="group" aria-label="Color theme">
+        <button data-theme="light" aria-label="Light" title="Light"></button>
+        <button data-theme="dark" aria-label="Dark" title="Dark"></button>
+        <button data-theme="beige" aria-label="Beige" title="Beige"></button>
+        <button data-theme="bubblegum" aria-label="Bubblegum" title="Bubblegum"></button>
+        <button data-theme="mint" aria-label="Mint" title="Mint"></button>
+        <button data-theme="grape" aria-label="Grape" title="Grape"></button>
+        <button data-theme="sunny" aria-label="Sunny" title="Sunny"></button>
+      </div>
     </div>
   </aside>
   <main>

@@ -63,8 +63,15 @@ try {
     await image.decode();
     return image.naturalWidth > 0 && getComputedStyle(element).backgroundImage.includes(image.src);
   }, favicon));
-  for (const theme of ['light', 'dark', 'beige']) {
+  for (const theme of ['light', 'dark', 'beige', 'bubblegum', 'mint', 'grape', 'sunny']) {
     await click('button[data-theme=' + theme + ']');
+    assert.ok(await page.evaluate(() => {
+      const probe = document.body.appendChild(document.createElement('i'));
+      probe.style.color = 'var(--surface)';
+      const expected = getComputedStyle(probe).color;
+      probe.remove();
+      return getComputedStyle(document.querySelector('.mode[aria-pressed=false]')).backgroundColor === expected;
+    }), theme + ' applies at once');
     await shot(theme + '-desktop', 1440, 900);
     await shot(theme + '-tablet', 768, 1024);
     await shot(theme + '-mobile', 390, 844);
