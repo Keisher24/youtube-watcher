@@ -49,3 +49,4 @@ If the app is killed after the AI answers but before the output is saved, that a
 If it is killed between writing an Obsidian note and recording it, resuming writes a second, numbered note.
 
 Storage is described in [ADR 1](adr/0001-file-storage.md).
+Trust boundaries and protections are in the [threat model](THREAT_MODEL.md).

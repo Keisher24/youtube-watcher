@@ -36,7 +36,40 @@ export async function bundledClaude({env=process.env,access=fs.access,readdir=fs
   }
   return null;
 }
-export function redact(text){return String(text).replace(/(?:AIza[\w-]{25,}|sk-[\w-]{20,}|gh[pousr]_[\w]{20,})/g,'[redacted credential]');}
+// Credential shapes that are recognisable on their own, wherever they appear.
+const CREDENTIALS = new RegExp([
+  '-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[\\s\\S]*?(?:-----END [A-Z ]{0,40}PRIVATE KEY-----|$)',
+  'AIza[\\w-]{25,}', 'ya29\\.[\\w-]{20,}', 'GOCSPX-[\\w-]{20,}',           // Google
+  'sk-(?=[\\w-]{0,200}\\d|\\w{20})[\\w-]{20,}',                              // OpenAI, Anthropic
+  'gh[pousr]_\\w{20,}', 'github_pat_\\w{20,}',                              // GitHub
+  '\\b(?:AKIA|ASIA)[A-Z0-9]{16}\\b',                                         // AWS access key ID
+  'hf_[A-Za-z0-9]{20,}', 'gsk_[A-Za-z0-9]{20,}', 'xox[abeoprs]-[\\w-]{10,}', // Hugging Face, Groq, Slack
+  'eyJ[\\w-]{10,}\\.eyJ[\\w-]{10,}\\.[\\w-]*'                                // JWT, used by CLI sign-ins
+].join('|'), 'g');
+// Values recognisable only from the name in front of them. The name stays readable. A value without a
+// digit is kept, so messages such as "Bearer authentication_error" or "api_key: not_configured" survive.
+const SECRET_VALUE = '(?=[^\\s"\',;&]{0,200}\\d)[^\\s"\',;&]{12,}';
+const NAMED_SECRETS = [
+  /((?:set-)?cookie\\?["']?\s*[:=]\s*\\?["']?)[^\s=;,"']+=[^\s;,"']*(?:;\s*[^\s=;,"']+(?:=[^\s;,"']*)?)*/gi,
+  /(authorization\\?["']?\s*[:=]\s*\\?["']?(?:basic|digest|negotiate|token)\s+)[^\s"',;]+/gi,
+  new RegExp(`(authorization\\\\?["']?\\s*[:=]\\s*\\\\?["']?)${SECRET_VALUE}`, 'gi'),
+  new RegExp(`(\\bbearer\\s+)${SECRET_VALUE}`, 'gi'),
+  new RegExp(`((?:api[_-]?key|(?:access|refresh|session|id|auth)[_-]?token|secret[_-]?(?:access[_-]?)?key|client[_-]?secret)\\\\?["']?\\s*[:=]\\s*\\\\?["']?)${SECRET_VALUE}`, 'gi'),
+  new RegExp(`([?&](?:token|key|sig|signature)=)${SECRET_VALUE}`, 'gi'),
+  /(:\/\/[^\s:/@]{1,200}:)[^\s/@]+(?=@)/g
+];
+// Hides credentials in errors and logs. File paths stay, because error messages need them.
+export function redact(text) {
+  let safe = String(text).replace(CREDENTIALS, '[redacted credential]');
+  for (const pattern of NAMED_SECRETS) safe = safe.replace(pattern, '$1[redacted credential]');
+  return safe;
+}
+// For text that leaves this Mac, such as a diagnostics export: also hides the account name in home paths.
+export function redactForDiagnostics(text, home = os.homedir()) {
+  let safe = redact(text);
+  if (home && home !== path.parse(home).root) for (const slash of ['/', '\\']) safe = safe.replaceAll(home + slash, '~' + slash);
+  return safe.replace(/(\/Users\/|\/home\/|\b[A-Z]:\\+Users\\+)(?!Shared\b)[^\s/\\"'`:]+/g, '$1[user]');
+}
 export async function runChild(executable,args,{cwd,env=runtimeEnv(),input='',signal,onStdout,onLog,timeoutMs=20*60*1000,killGraceMs=1500,maxOutput=12_000_000,spawnProcess=spawn,label='Process'}={}){
   if(process.platform==='win32'&&/\.cmd$/i.test(executable)){
     const command=path.basename(executable,'.cmd').toLowerCase();
@@ -70,8 +103,9 @@ export async function runChild(executable,args,{cwd,env=runtimeEnv(),input='',si
     signal?.addEventListener('abort',abort,{once:true});
     proc.on('error',e=>finish(Error(`${label} could not start: ${e.message}`)));
     proc.stdout.on('data',chunk=>{if(stopError)return;stdout+=chunk;if(stdout.length>maxOutput)return stop(Error(`${label} output exceeded the size limit.`));onStdout?.(String(chunk));});
-    proc.stderr.on('data',chunk=>{stderr=(stderr+chunk).slice(-6000);onLog?.(redact(String(chunk)));});
-    proc.on('close',code=>{if(stopError)signalTree(true);finish(stopError,{code,stdout,stderr:redact(stderr)});});
+    proc.stderr.on('data',chunk=>{stderr=(stderr+chunk).slice(-12000);onLog?.(redact(String(chunk)));});
+    // Redact before the final cut, so half a credential is never left behind.
+    proc.on('close',code=>{if(stopError)signalTree(true);finish(stopError,{code,stdout,stderr:redact(stderr).slice(-6000)});});
     proc.stdin.on('error',()=>{});proc.stdin.end(input);
     if(signal?.aborted)abort();
   });

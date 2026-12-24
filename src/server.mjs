@@ -11,6 +11,7 @@ import {synthesize as synthesizeProvider,PROVIDERS} from './synthesize.mjs';
 import {probeProvider} from './provider-security.mjs';
 import {openStore,describeStorageError,StorageError} from './storage.mjs';
 import {findExecutable,runtimeEnv,redact,runChild} from './runtime.mjs';
+import {SkillInstallError,installSkill,previewSkill} from './skill-install.mjs';
 import {MODES,PROMPTS,validateRun,buildPrompt,extractSkill,noteName,reportMetadata,linkTimestamps} from './domain.mjs';
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const MAX_BODY=80000;
@@ -145,9 +146,15 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
   function skillRoot(target){
     return target==='claude'?path.join(process.env.CLAUDE_CONFIG_DIR||path.join(homeDir,'.claude'),'skills'):path.join(process.env.CODEX_HOME||path.join(homeDir,'.codex'),'skills');
   }
-  const excluded = new Set(['machine learning crash course', 'finance', 'econ']);
+  // Versions before this setting always hid three folders. Settings saved by those versions keep
+  // hiding them until the user edits the list. A fresh install hides nothing.
+  if (!Array.isArray(settings.obsidianExcluded)) {
+    const upgraded = await fs.access(path.join(dataDir, 'settings.json')).then(() => true, () => false);
+    settings.obsidianExcluded = upgraded ? ['Machine Learning Crash Course', 'Finance', 'Econ'] : [];
+  }
   async function obsidianStatus() {
     const vault = settings.obsidianVault;
+    const excluded = new Set(settings.obsidianExcluded.map(name => String(name).trim().toLowerCase()));
     let folders = [];
     if (vault) {
       try {
@@ -159,7 +166,7 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
         // The vault can be offline. Preserve its configured path.
       }
     }
-    return {vault, folders};
+    return {vault, folders, excluded: settings.obsidianExcluded};
   }
   const publicJob=({report,content,...j})=>j;
   async function startPython(args,{input,onLog,signal}={}) {
@@ -329,7 +336,8 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
       if(req.headers.origin&&req.headers.origin!==`http://${host}`)return json(403,{error:'Cross-origin requests are disabled.'});
       if(url.pathname.startsWith('/api/')){
         const provided=String(req.headers['x-watcher-token']||url.searchParams.get('token')||'');
-        if(provided.length!==token.length||!timingSafeEqual(Buffer.from(provided),Buffer.from(token)))return json(401,{error:'Reopen YT Watcher to connect this window.'});
+        const given=Buffer.from(provided),expected=Buffer.from(token);
+        if(given.length!==expected.length||!timingSafeEqual(given,expected))return json(401,{error:'Reopen YT Watcher to connect this window.'});
         let body={};
         if(['POST','PUT','PATCH'].includes(req.method)){
           if(!req.headers['content-type']?.startsWith('application/json'))return json(415,{error:'Use JSON requests.'});
@@ -358,11 +366,12 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
           if(!Array.isArray(body.prompts)||body.prompts.length!==4||body.prompts.some(p=>!p||typeof p.id!=='string'||typeof p.name!=='string'||!p.name.trim()||p.name.length>120||typeof p.text!=='string'||p.text.length>8000)||new Set(body.prompts.map(p=>p.id)).size!==4||body.prompts.some(p=>!PROMPTS.some(d=>d.id===p.id)))return json(400,{error:'Provide four named prompts, each under 8,000 characters.'});
           if(!['local','gemini'].includes(body.defaultEngine))return json(400,{error:'Invalid default engine.'});
           if(body.defaultAnalysis!==undefined&&!['codex','claude','none'].includes(body.defaultAnalysis))return json(400,{error:'Invalid default analysis provider.'});
-          let {obsidianVault=settings.obsidianVault,obsidianFolders=settings.obsidianFolders}=body;
+          let {obsidianVault=settings.obsidianVault,obsidianFolders=settings.obsidianFolders,obsidianExcluded=settings.obsidianExcluded}=body;
           if(typeof obsidianVault!=='string'||obsidianVault.length>1024||(obsidianVault&&!path.isAbsolute(obsidianVault)))return json(400,{error:'Use the full path to your Obsidian vault folder.'});
           if(obsidianVault&&obsidianVault!==settings.obsidianVault){try{if(!(await fs.stat(obsidianVault)).isDirectory())throw Error();}catch{return json(400,{error:'That Obsidian vault folder does not exist.'});}}
           if(!Array.isArray(obsidianFolders)||obsidianFolders.length>40||obsidianFolders.some(f=>!validFolder(f)))return json(400,{error:'Use folder names inside your vault.'});
-          const next={prompts:body.prompts.map(({id,name,text})=>({id,name,text})),defaultEngine:body.defaultEngine,defaultAnalysis:body.defaultAnalysis||settings.defaultAnalysis,obsidianVault,obsidianFolders:[...new Set(obsidianFolders.map(f=>f.trim()))]};
+          if(!Array.isArray(obsidianExcluded)||obsidianExcluded.length>40||obsidianExcluded.some(f=>!validFolder(f)))return json(400,{error:'Hide up to 40 folders, using their names inside your vault.'});
+          const next={prompts:body.prompts.map(({id,name,text})=>({id,name,text})),defaultEngine:body.defaultEngine,defaultAnalysis:body.defaultAnalysis||settings.defaultAnalysis,obsidianVault,obsidianFolders:[...new Set(obsidianFolders.map(f=>f.trim()))],obsidianExcluded:[...new Set(obsidianExcluded.map(f=>f.trim()))]};
           try{await store.saveSettings(next);}catch(error){throw new StorageError('WRITE',`${describeStorageError(error)} Your settings were not changed.`,error);}
           settings=next;return json(200,{...settings,obsidian:await obsidianStatus()});
         }
@@ -385,15 +394,19 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
             if(job.status!=='completed'||!view.content||(job.engine==='local'&&!['codex','claude'].includes(job.analysis)))return json(409,{error:'Only finished AI outputs can be saved to Obsidian.'});
             try{job.note=await saveNote(view, body.folder);delete job.noteError;await persist(job);return json(200,await full(job));}catch(e){return json(400,{error:e.message});}
           }
-          if(req.method==='POST'&&match[2]==='skill'){
-            const skill=extractSkill((await full(job)).content);if(!skill)return json(404,{error:'This output has no agent skill. Run it with the Agent skill output selected.'});
-            if(!['claude','codex'].includes(body.target))return json(400,{error:'Choose Claude Code or Codex.'});
-            const file=path.join(skillRoot(body.target),skill.name,'SKILL.md');
-            let exists=false;try{await fs.access(file);exists=true;}catch{}
-            if(exists&&body.overwrite!==true)return json(409,{error:`A skill named ${skill.name} already exists.`,exists:true,path:file});
-            await fs.mkdir(path.dirname(file),{recursive:true});
-            const tmp=file+'.tmp';await fs.writeFile(tmp,skill.body,{mode:0o644});await fs.rename(tmp,file);
-            return json(200,{installed:true,name:skill.name,target:body.target,path:file});
+          // GET shows the exact skill and destination. POST installs it only with the sha256 from that preview.
+          if (match[2] === 'skill' && ['GET', 'POST'].includes(req.method)) {
+            const skill = extractSkill((await full(job)).content);
+            if (!skill) return json(404, {error: 'This output has no agent skill. Run it with the Agent skill output selected.'});
+            const target = req.method === 'GET' ? url.searchParams.get('target') : body?.target;
+            if (!['claude', 'codex'].includes(target)) return json(400, {error: 'Choose Claude Code or Codex.'});
+            try {
+              if (req.method === 'GET') return json(200, {target, ...await previewSkill(skill, skillRoot(target))});
+              return json(200, {installed: true, target, ...await installSkill(skill, skillRoot(target), body)});
+            } catch (error) {
+              if (!(error instanceof SkillInstallError)) throw error;
+              return json(error.status, {error: error.message, ...error.details});
+            }
           }
           if(req.method==='POST'&&match[2]==='regenerate'){
             const {report}=await full(job);
@@ -448,7 +461,7 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
           if(req.method==='GET'&&match[2]==='frame'){
             const n=Number(url.searchParams.get('index'));const frames=[...((await full(job)).report||'').matchAll(/- `([^`]+\.(?:jpg|png))` \(t=([^,)]+)/g)];
             if(!Number.isInteger(n)||n<0||n>=frames.length)return json(404,{error:'Frame not found.'});
-            const frame=await fs.realpath(frames[n][1]);const base=await fs.realpath(path.join(dataDir,'evidence',job.evidenceId||job.id));
+            let frame,base;try{frame=await fs.realpath(frames[n][1]);base=await fs.realpath(path.join(dataDir,'evidence',job.evidenceId||job.id));}catch{return json(404,{error:'Frame not found.'});}
             if(!frame.startsWith(base+path.sep))return json(403,{error:'Frame is outside this run.'});
             res.writeHead(200,{'Content-Type':frame.endsWith('.png')?'image/png':'image/jpeg','Cache-Control':'private, max-age=3600'});return res.end(await fs.readFile(frame));
           }
