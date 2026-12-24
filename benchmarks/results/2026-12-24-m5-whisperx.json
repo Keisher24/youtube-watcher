@@ -1,0 +1,226 @@
+{
+ "schemaVersion": 1,
+ "kind": "pipeline",
+ "repeats": 3,
+ "environment": {
+  "date": "2026-12-24",
+  "commit": "9b19328b2491fdb2007a2e507a06b91e2ac25614",
+  "uncommittedChanges": false,
+  "chip": "Apple M5",
+  "logicalCpus": 10,
+  "memoryGB": 24,
+  "os": "macOS 26.6",
+  "power": "battery",
+  "python": "3.15.2",
+  "node": "26.13.0",
+  "ffmpeg": "9.0.2",
+  "rssSampleSeconds": 0.5,
+  "whisperx": {
+   "version": "3.8.6",
+   "model": "small",
+   "device": "cpu",
+   "computeType": "int8",
+   "batchSize": 8,
+   "language": "auto"
+  }
+ },
+ "cases": [
+  {
+   "id": "uncaptioned-motion-5",
+   "visual": "motion",
+   "minutes": 5,
+   "tier": "whisperx",
+   "captions": false,
+   "detail": "balanced",
+   "kind": "youtube",
+   "start": null,
+   "end": null,
+   "warm": false,
+   "sourceSeconds": 300,
+   "sourceBytes": 42528378,
+   "analysedSeconds": 300,
+   "runs": [
+    {
+     "wallSeconds": 30.43,
+     "cpuSeconds": 105.942,
+     "peakRssMB": 3550.5,
+     "peakRssProgram": "python",
+     "peakRssAtSeconds": 18.2,
+     "rssSamples": 57,
+     "loadBefore": 4.08,
+     "realTimeFactor": 0.10143,
+     "outputFrames": 96,
+     "reportBytes": 23940,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 30385.1,
+      "ms": {
+       "metadataCaptions": 189.3,
+       "mediaReuse": null,
+       "download": 25.6,
+       "probe": 23.5,
+       "frameExtraction": 3075.6,
+       "audioExtraction": 400.4,
+       "transcription": 26668.1,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "download",
+       "durationSeconds": 300.0
+      },
+      "range": {
+       "focused": false,
+       "startSeconds": 0.0,
+       "endSeconds": 300.0
+      },
+      "transcript": {
+       "source": "whisperx",
+       "status": "available",
+       "segments": 11,
+       "segmentsInRange": 11,
+       "captions": null
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 96,
+       "duplicatesDropped": 0,
+       "afterDedup": 96,
+       "selected": 96,
+       "cues": 0
+      },
+      "whisperx": {
+       "model": "small",
+       "device": "cpu",
+       "computeType": "int8",
+       "batchSize": 8,
+       "language": "auto"
+      }
+     }
+    },
+    {
+     "wallSeconds": 27.978,
+     "cpuSeconds": 107.202,
+     "peakRssMB": 3642.9,
+     "peakRssProgram": "python",
+     "peakRssAtSeconds": 16.6,
+     "rssSamples": 53,
+     "loadBefore": 4.14,
+     "realTimeFactor": 0.09326,
+     "outputFrames": 96,
+     "reportBytes": 23940,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 27921.0,
+      "ms": {
+       "metadataCaptions": 20.6,
+       "mediaReuse": null,
+       "download": 19.7,
+       "probe": 26.4,
+       "frameExtraction": 3213.9,
+       "audioExtraction": 398.2,
+       "transcription": 24238.8,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "download",
+       "durationSeconds": 300.0
+      },
+      "range": {
+       "focused": false,
+       "startSeconds": 0.0,
+       "endSeconds": 300.0
+      },
+      "transcript": {
+       "source": "whisperx",
+       "status": "available",
+       "segments": 11,
+       "segmentsInRange": 11,
+       "captions": null
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 96,
+       "duplicatesDropped": 0,
+       "afterDedup": 96,
+       "selected": 96,
+       "cues": 0
+      },
+      "whisperx": {
+       "model": "small",
+       "device": "cpu",
+       "computeType": "int8",
+       "batchSize": 8,
+       "language": "auto"
+      }
+     }
+    },
+    {
+     "wallSeconds": 28.015,
+     "cpuSeconds": 107.566,
+     "peakRssMB": 3640.7,
+     "peakRssProgram": "python",
+     "peakRssAtSeconds": 16.7,
+     "rssSamples": 52,
+     "loadBefore": 4.95,
+     "realTimeFactor": 0.09338,
+     "outputFrames": 96,
+     "reportBytes": 23940,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 27958.4,
+      "ms": {
+       "metadataCaptions": 20.6,
+       "mediaReuse": null,
+       "download": 19.4,
+       "probe": 25.9,
+       "frameExtraction": 3256.8,
+       "audioExtraction": 391.2,
+       "transcription": 24240.9,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "download",
+       "durationSeconds": 300.0
+      },
+      "range": {
+       "focused": false,
+       "startSeconds": 0.0,
+       "endSeconds": 300.0
+      },
+      "transcript": {
+       "source": "whisperx",
+       "status": "available",
+       "segments": 11,
+       "segmentsInRange": 11,
+       "captions": null
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 96,
+       "duplicatesDropped": 0,
+       "afterDedup": 96,
+       "selected": 96,
+       "cues": 0
+      },
+      "whisperx": {
+       "model": "small",
+       "device": "cpu",
+       "computeType": "int8",
+       "batchSize": 8,
+       "language": "auto"
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

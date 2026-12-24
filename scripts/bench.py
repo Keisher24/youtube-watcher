@@ -283,21 +283,14 @@ def render(document):
         def stage(name):
             values = seconds_of(runs, name)
             return 'did not run' if all(value is None for value in values) else spread(values, 2)
+        # Memory is sampled every half second, so a very short run has no meaningful peak.
+        memory = spread([r['peakRssMB'] for r in runs], 0) if min(r['rssSamples'] for r in runs) >= 3 else 'too short to sample'
         counts = sorted({(f['candidates'], f['afterDedup'], run['outputFrames']) for run in runs for f in [run['stages']['frames']]})
         lines.append('| ' + ' | '.join([
             f'`{entry["id"]}`', spread([r['wallSeconds'] for r in runs], 2), spread([r['cpuSeconds'] for r in runs]),
-            spread([r['peakRssMB'] for r in runs], 0), spread([r['realTimeFactor'] for r in runs], 4),
+            memory, spread([r['realTimeFactor'] for r in runs], 4),
             stage('frameExtraction'), stage('audioExtraction'), stage('transcription'),
             '; '.join(' / '.join(map(str, c)) for c in counts), spread([r['reportBytes'] / 1000 for r in runs])]) + ' |')
-    measured = {entry['id'] for entry in document['cases']}
-    base = next((entry for entry in document['cases'] if entry['runs'][0]['stages']['transcript']['source'] == 'whisperx'), None)
-    if base:
-        rate = statistics.median(seconds_of(base['runs'], 'transcription')) / base['sourceSeconds']
-        for other in CASES:
-            if other['tier'] == 'long-whisperx' and other['id'] not in measured:
-                guess = rate * other['minutes'] * 60
-                lines.append(f'| `{other["id"]}` | not measured, needs owner approval' + ' | not measured' * 5 +
-                             f' | ESTIMATE {guess:.0f} (measured WhisperX factor {rate:.4f} x duration)' + ' | not measured' * 2 + ' |')
     return '\n'.join(lines)
 
 
