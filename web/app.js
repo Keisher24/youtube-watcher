@@ -272,6 +272,7 @@ function renderCreate() {
   if (d.outputType === 'obsidian' && !folders.includes(d.folder)) d.folder = '';
   $('#page').innerHTML = `
   ${!state.status.local?.ready ? '<div class="notice warn stack">Local video processing isn’t set up yet. <button type="button" class="link" data-go="settings">Set it up</button></div>' : ''}
+  ${storageNotices()}
   <form id="createForm" class="create" autocomplete="off">
     <section class="hero">${equalizer}
       <div>
@@ -505,6 +506,7 @@ function renderLibrary() {
   <header class="page-head split"><div><h1>Library</h1><p>Every video you’ve analyzed, newest first.</p></div>
     <input id="librarySearch" class="search" type="search" aria-label="Search library" placeholder="Search titles, channels, goals…" value="${esc(state.filter)}">
   </header>
+  ${storageNotices()}
   <div class="sources" role="group" aria-label="Video source">
     ${['all', 'create', 'shortForm'].map(id => `<button data-source="${id}" aria-pressed="${state.source === id}">${id === 'all' ? 'All videos' : pageNames[id]}</button>`).join('')}
   </div>
@@ -553,6 +555,8 @@ async function openRun(id) {
 }
 const frameList = r => [...(r.report || '').matchAll(/- `([^`]+\.(?:jpg|png))` \(t=([^,)]+)/g)];
 function canRerun(r) { return !PENDING.includes(r.status) && r.engine === 'local' && r.report && (r.evidenceReady || r.status === 'completed' || r.stage === 'Processing stopped.'); }
+const canResume = r => ['interrupted', 'failed', 'cancelled'].includes(r.status);
+const storageNotices = () => [state.storage?.error, ...(state.storage?.notices || [])].filter(Boolean).map(text => `<div class="notice warn stack" role="status">${esc(text)}</div>`).join('');
 function otherProvider(r) { return r.analysis === 'codex' ? 'claude' : r.analysis === 'claude' ? 'codex' : preferredProvider(); }
 function obsidianUrl(note) { return `obsidian://open?vault=${encodeURIComponent(note.vault)}&file=${encodeURIComponent(note.path.replace(/\.md$/, ''))}`; }
 
@@ -577,6 +581,7 @@ function renderResult() {
         <button class="button small" id="openSource">Open video ↗</button>
         ${r.content || r.report ? '<button class="button small" id="copyOutput">Copy</button><button class="button small" id="exportOutput">Export .md</button>' : ''}
         ${canSave ? `<span class="inline-form"><select id="noteFolder" aria-label="Obsidian folder">${folders.map(f => `<option ${f === r.output?.folder ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select><button class="button small" id="saveNote">Save to Obsidian</button></span>` : ''}
+        ${canResume(r) ? `<button class="button small" id="resumeRun" title="Continue from the last saved step">${r.status === 'failed' ? 'Try again' : 'Resume'}</button>` : ''}
         ${rerun ? `<span class="rerun-controls"><select id="rerunProvider" aria-label="Provider">${PROVIDERS.map(id => `<option value="${id}" ${id === other ? 'selected' : ''}>${LABEL[id]}</option>`).join('')}</select><span class="model-picker" id="rerunModel"></span><button class="button small" id="rerun">Rerun</button></span>` : ''}
         <span class="spacer"></span>
         ${pending ? '<button class="button small danger" id="cancelRun">Cancel</button>' : '<button class="button small danger" id="deleteRun">Delete</button>'}
@@ -586,6 +591,7 @@ function renderResult() {
   <div class="stack">
     ${pending ? `<div class="progress">${mascot('busy')}<div><strong id="progressStage">${esc(r.stage)}</strong><p>Long videos and local transcription can take several minutes. You can keep using the app.</p></div></div>` : ''}
     ${r.error ? `<div class="error-box">${esc(r.error)}</div>` : ''}
+    ${r.damaged ? '<div class="error-box">Some saved text for this video is missing or damaged. The files have not been changed.</div>' : ''}
     ${timingsOf(r)}
     ${r.note ? `<div class="notice"><span>Saved to Obsidian: <strong>${esc(r.note.path)}</strong></span><button class="link" id="openNote">Open in Obsidian ↗</button></div>` : ''}
     ${r.noteError ? `<div class="error-box">Couldn’t save to Obsidian: ${esc(r.noteError)}</div>` : ''}
@@ -619,6 +625,10 @@ function renderResult() {
   }
   if ($('#cancelRun')) $('#cancelRun').onclick = async () => {
     try { state.run = await post(`/runs/${r.id}/cancel`); renderResult(); await refreshRuns(); } catch (e) { toast(e.message); }
+  };
+  if ($('#resumeRun')) $('#resumeRun').onclick = async e => {
+    e.target.disabled = true;
+    try { state.run = await post(`/runs/${r.id}/resume`); renderResult(); await refreshRuns(); } catch (error) { toast(error.message); e.target.disabled = false; }
   };
   if ($('#deleteRun')) $('#deleteRun').onclick = async () => {
     if (!confirm('Delete this video and its saved transcript and frames?')) return;

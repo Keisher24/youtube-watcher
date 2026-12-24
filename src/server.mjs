@@ -9,12 +9,15 @@ import {fileURLToPath} from 'node:url';
 import {randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {synthesize as synthesizeProvider,PROVIDERS} from './synthesize.mjs';
 import {probeProvider} from './provider-security.mjs';
+import {openStore,describeStorageError,StorageError} from './storage.mjs';
 import {findExecutable,runtimeEnv,redact,runChild} from './runtime.mjs';
 import {SkillInstallError,installSkill,previewSkill} from './skill-install.mjs';
 import {MODES,PROMPTS,validateRun,buildPrompt,extractSkill,noteName,reportMetadata,linkTimestamps} from './domain.mjs';
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const MAX_BODY=80000;
 const modeName=id=>MODES.find(m=>m.id===id)?.name||(id===SHORT_FORM_MODE.id?SHORT_FORM_MODE.name:id);
+const TERMINAL=new Set(['completed','failed','cancelled','interrupted']);
+const usesAI=job=>job.engine==='local'&&['codex','claude'].includes(job.analysis);
 const PLACEHOLDER_TITLE=/^Video [\w-]{11}$/;
 // Ask YouTube for the public title and channel. Local runs later confirm both from yt-dlp metadata.
 async function youtubeMetadata(url){
@@ -32,25 +35,66 @@ async function detectVault(home){
   }catch{return '';}
 }
 function validFolder(folder){return typeof folder==='string'&&folder.trim()&&folder.length<=200&&!path.isAbsolute(folder)&&!folder.split(/[\\/]/).some(part=>!part||part==='..'||part.startsWith('.'));}
-export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(ROOT,'.data'),python=process.env.YT_WATCHER_PYTHON||null,runProcess,synthesize=synthesizeProvider,getStatus,setupProcess,lookupTitle,homeDir=os.homedir()}={}) {
+export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(ROOT,'.data'),python=process.env.YT_WATCHER_PYTHON||null,runProcess,synthesize=synthesizeProvider,getStatus,setupProcess,lookupTitle,homeDir=os.homedir(),storage={}}={}) {
   python=python||await findExecutable(process.platform==='win32'?'python':'python3')||'python3';
-  await fs.mkdir(dataDir,{recursive:true,mode:0o700});
+  // Throws when the data folder is unusable. Starting with an empty history instead would risk losing the real one.
+  const store=await openStore(dataDir,storage);
   const token=randomBytes(32).toString('hex'), jobs=new Map();
-  let active=null,closing=false,writeChain=Promise.resolve(),setupTask=null,setupController=null;
+  let active=null,closing=false,setupTask=null,setupController=null;
   let setupState={status:'idle',stage:'',logs:[]};
   let settings={prompts:PROMPTS,defaultEngine:'local',defaultAnalysis:'claude',obsidianVault:'',obsidianFolders:[]};
-  try {settings={...settings,...JSON.parse(await fs.readFile(path.join(dataDir,'settings.json'),'utf8'))};}catch{}
+  settings={...settings,...store.settings};
   if(!settings.obsidianVault&&!runProcess)settings.obsidianVault=await detectVault(homeDir);
   const findTitle=lookupTitle===undefined?(runProcess?null:youtubeMetadata):lookupTitle;
-  try {for(const job of JSON.parse(await fs.readFile(path.join(dataDir,'runs.json'),'utf8'))){if(['running','queued'].includes(job.status)){job.status='interrupted';job.stage='App closed before this run finished.';}
-    if(!job.title||PLACEHOLDER_TITLE.test(job.title)){const meta=reportMetadata(job.report);job.title=meta.title;job.channel=job.channel||meta.channel;}
+  for(const job of store.runs){
+    if(!TERMINAL.has(job.status)){job.status='interrupted';job.stage='App closed before this run finished.';}
+    if(!job.title||PLACEHOLDER_TITLE.test(job.title)){const meta=reportMetadata((await store.payload(job.id)).report);job.title=meta.title;job.channel=job.channel||meta.channel;}
     job.goal??='';job.output??={type:'chat'};
-    jobs.set(job.id,job);}}catch{}
-  function atomic(name,value) {writeChain=writeChain.catch(()=>{}).then(async()=>{const tmp=path.join(dataDir,name+'.tmp');await fs.writeFile(tmp,JSON.stringify(value,null,2),{mode:0o600});await fs.rename(tmp,path.join(dataDir,name));});return writeChain;}
-  const persist=()=>atomic('runs.json',[...jobs.values()]);
+    // The next step this run still needs. Runs from older versions did not record it.
+    job.phase??=job.status==='completed'?'done':job.evidenceReady||job.evidenceId?'analyze':'queued';
+    jobs.set(job.id,job);
+  }
+
+  // Saving. A failed write never stops the queue or loses a result: the run stays in memory, new work
+  // pauses, and the write is retried until the disk recovers.
+  const dirty=new Set(),unsaved=new Set(),removing=new Set();
+  const firstRetryMs=storage.retryMs??5000;
+  let storageError=null,retryTimer=null,retryMs=firstRetryMs;
+  async function persist(job){
+    if(removing.has(job.id)||!jobs.has(job.id))return true;
+    try{await store.save(job);}
+    catch(error){
+      dirty.add(job.id);
+      storageError=describeStorageError(error);
+      console.error(JSON.stringify({storage:{id:job.id,code:error.code,message:error.message}}));
+      if(!retryTimer&&!closing){retryTimer=setTimeout(retrySaves,retryMs);retryTimer.unref();retryMs=Math.min(retryMs*2,60000);}
+      return false;
+    }
+    saved(job.id);
+    release(job);
+    return true;
+  }
+  function saved(id){
+    dirty.delete(id);
+    if(dirty.size||!storageError)return;
+    storageError=null;retryMs=firstRetryMs;clearTimeout(retryTimer);retryTimer=null;
+    void pump();
+  }
+  async function retrySaves(){
+    retryTimer=null;
+    for(const id of [...dirty]){if(!jobs.has(id))saved(id);else if(!await persist(jobs.get(id)))return;}
+  }
+  // Finished runs keep only their small record in memory. full() reads the large text back when it is needed.
+  function release(job){
+    if(TERMINAL.has(job.status)&&active?.id!==job.id&&!dirty.has(job.id)&&!unsaved.has(job.id)){delete job.report;delete job.content;}
+  }
+  async function full(job){
+    const now={...job},{damaged,...text}=await store.payload(job.id,name=>now[name]===undefined);
+    return {...text,...now,...(damaged.length?{damaged}:{})};
+  }
   async function fillTitle(job){
     if(job.kind==='short-form'||job.title||!findTitle)return;
-    try{const meta=await findTitle(job.url);if(meta?.title&&!job.title){job.title=meta.title;job.channel=job.channel||meta.channel;for(const other of jobs.values())if((other.evidenceId||other.id)===(job.evidenceId||job.id)&&!other.title){other.title=job.title;other.channel=job.channel;}await persist();}}catch{}
+    try{const meta=await findTitle(job.url);if(meta?.title&&!job.title){job.title=meta.title;job.channel=job.channel||meta.channel;for(const other of jobs.values())if((other.evidenceId||other.id)===(job.evidenceId||job.id)&&!other.title){other.title=job.title;other.channel=job.channel;void persist(other);}await persist(job);}}catch{}
   }
   for(const job of jobs.values())if(!job.title)void fillTitle(job);
   function noteText(job){
@@ -152,10 +196,28 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
     if([...jobs.values()].filter(j=>['queued','running'].includes(j.status)).length>=10) return 'The queue is full. Wait for a run to finish.';
     return null;
   }
+  // A run is accepted only once it is safely saved, so a failed write never leaves a half-created run behind.
   async function enqueue(job){
-    jobs.set(job.id,job);
-    await persist();
+    job.queuedAt=new Date().toISOString();
+    jobs.set(job.id,job);unsaved.add(job.id);
+    try{await store.save(job);}
+    catch(error){
+      jobs.delete(job.id);
+      await store.remove(job.id).catch(()=>{});
+      throw new StorageError('WRITE',`${describeStorageError(error)} This run was not started.`,error);
+    }finally{unsaved.delete(job.id);}
     void pump();
+  }
+  // Checks shared by new and resumed runs. Returns the problem, or null when the run can be queued.
+  async function preflight(run,{needsEvidence=true,needsProvider=true}={}){
+    if([...jobs.values()].filter(j=>['queued','running'].includes(j.status)).length>=10)return {status:429,error:'The queue is full. Wait for a run to finish.'};
+    if(setupTask)return {status:409,error:'Local setup is running. Wait for WhisperX to finish installing.'};
+    if(run.engine==='local'&&!runProcess){
+      if(needsEvidence){const status=await readStatus();if(!status.local?.ready)return {status:400,error:'Install local video tools and WhisperX in Settings before starting a local run.'};}
+      const error=needsProvider&&await connectionError(run.analysis);if(error)return {status:400,error};
+    }
+    if(run.engine==='gemini'&&!runProcess&&needsEvidence){const s=await readStatus();if(!s.geminiReady)return {status:400,error:'No Gemini key is configured. Add it to your existing watch configuration first.'};}
+    const blocked=queueError();return blocked?{status:409,error:blocked}:null;
   }
 
   function setupSnapshot(){return {...setupState,logs:[...setupState.logs]};}
@@ -173,7 +235,8 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
     const mediaSources = new Set();
     if (job.engine === 'local' && job.kind !== 'short-form') {
       for (const previous of [...jobs.values()].reverse()) {
-        if (previous.id === job.id || previous.engine !== 'local' ||
+        // This includes the run itself, so a resumed run reuses a download it already finished.
+        if (previous.engine !== 'local' ||
             previous.kind === 'short-form' || previous.videoId !== job.videoId) continue;
         const id = previous.evidenceId || previous.id;
         if (/^[a-f0-9-]{36}$/.test(id)) mediaSources.add(path.join(evidence, id));
@@ -185,51 +248,82 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
     }});
   });
   async function pump(){
-    if(active||closing||setupTask)return;
-    const job=[...jobs.values()].find(j=>j.status==='queued');if(!job)return;
-    const controller=new AbortController();let resolveDone;const done=new Promise(r=>{resolveDone=r;});active={id:job.id,controller,done,resolveDone};job.status='running';job.stage=job.evidenceId?'Reusing saved transcript and frames…':job.engine==='gemini'?'Watching with Gemini…':'Extracting local video evidence…';await persist();
-    try{
-      // Stage timings for this run, so slow steps can be found. Kept with the job in history.
-      const runStarted=performance.now();
-      job.timings={evidenceReused:Boolean(job.evidenceId)};
-      const result=job.evidenceId?{code:0,report:job.report}:await processRun(job,{signal:controller.signal,onLog:log=>{const lines=log.split('\n').filter(Boolean);if(lines.length){job.stage=lines.at(-1).replace(/^\[watch\]\s*/,'').slice(0,300);}}});
-      if(controller.signal.aborted)return;
-      job.timings.evidenceMs=Math.round(performance.now()-runStarted);
-      job.report=result.report||'';
-      const meta=reportMetadata(job.report);if(meta.title){job.title=meta.title;job.channel=meta.channel||job.channel;}
-      if(result.code!==0){job.status='failed';job.stage='The video engine could not finish.';job.error=job.report.split('## Unavailable evidence').at(-1).trim().slice(0,3000)||'No usable evidence was returned.';}
-      else {
-        if(job.engine==='local')job.evidenceReady=Boolean(job.report);
-        if(job.engine==='local'&&['codex','claude'].includes(job.analysis)){
-          job.stage='Local extraction complete. Preparing your outputs with your selected provider…';await persist();
-          job.content=await synthesize(job,{dataDir,signal:controller.signal,onLog:log=>{job.stage=log;},onTiming:timing=>{
-            Object.assign(job.timings,timing);
-            console.error(JSON.stringify({timings:{id:job.id,...job.timings}}));
-          }});
-          if(controller.signal.aborted)return;
-        }
-        if (!job.content) {
-          job.content = job.engine === 'gemini'
-            ? job.report.split('## Answer (from Gemini)\n')[1]?.replace(/^\s*_[\s\S]*?_\s*/, '').trim() || job.report
-            : job.report;
-        }
-        if (job.output?.type === 'obsidian' && !job.note) {
-          job.stage = 'Saving your note to Obsidian…';
-          try {
-            job.note = await saveNote(job, job.output.folder, job.output.vault);
-            delete job.noteError;
-          } catch (error) {
-            job.noteError = error.message;
-          }
-        }
-        job.status = 'completed';
-        job.stage = job.engine === 'gemini' || ['codex', 'claude'].includes(job.analysis)
-          ? 'Your outputs are ready.' : 'Local evidence is ready.';
+    if(active||closing||setupTask||storageError)return;
+    const waiting=[...jobs.values()].filter(j=>j.status==='queued'&&!unsaved.has(j.id));
+    const job=waiting.sort((a,b)=>String(a.queuedAt||a.createdAt).localeCompare(String(b.queuedAt||b.createdAt)))[0];
+    if(!job)return;
+    const controller=new AbortController();let resolveDone;const done=new Promise(r=>{resolveDone=r;});
+    // `stop` records why a run was aborted: 'cancel' by the person, or 'shutdown' when the app closes.
+    const run=active={id:job.id,controller,done,stop:null};
+    try{await processJob(job,controller.signal);}
+    catch(e){if(!controller.signal.aborted){job.status='failed';job.stage='Processing stopped.';job.error=e.message;job.finishedAt=new Date().toISOString();}}
+    finally{
+      if(run.stop&&!['completed','failed'].includes(job.status)){
+        job.status=run.stop==='shutdown'?'interrupted':'cancelled';
+        job.stage=run.stop==='shutdown'?'App closed before this run finished.':'Cancelled by you.';
+        job.finishedAt=new Date().toISOString();
       }
-      job.finishedAt=new Date().toISOString();
-    }catch(e){if(!controller.signal.aborted){job.status='failed';job.stage='Processing stopped.';job.error=e.message;job.finishedAt=new Date().toISOString();}}
-    finally{if(controller.signal.aborted){job.status='cancelled';job.stage='Cancelled by you.';job.finishedAt=new Date().toISOString();}await persist();const finished=active;active=null;finished?.resolveDone();void pump();}
+      await persist(job);
+      active=null;release(job);resolveDone();void pump();
+    }
   }
+  // One run, as a series of saved steps: evidence -> analyze -> export -> done. `job.phase` names the next
+  // step, so a resumed run skips the ones already saved and never repeats a finished AI request.
+  async function processJob(job,signal){
+    job.status='running';delete job.error;delete job.finishedAt;
+    const stored=await full(job);
+    if(stored.report!==undefined)job.report=stored.report;
+    if(stored.content!==undefined)job.content=stored.content;
+    const reuse=['analyze','export'].includes(job.phase)&&Boolean(job.report);
+    if(!reuse){
+      if(job.evidenceId)throw Error('The saved transcript for this video is missing or damaged. Start a new run instead.');
+      job.phase='evidence';delete job.content;
+    }
+    job.stage=reuse?'Reusing saved transcript and frames…':job.engine==='gemini'?'Watching with Gemini…':'Extracting local video evidence…';
+    // Stage timings for this run, so slow steps can be found. Kept with the job in history.
+    const started=performance.now();
+    job.timings={evidenceReused:reuse};
+    if(!await persist(job))return pause(job);
+    if(signal.aborted)return;
+    const result=reuse?{code:0,report:job.report}:await processRun(job,{signal,onLog:log=>{const lines=log.split('\n').filter(Boolean);if(lines.length){job.stage=lines.at(-1).replace(/^\[watch\]\s*/,'').slice(0,300);}}});
+    if(signal.aborted)return;
+    job.timings.evidenceMs=Math.round(performance.now()-started);
+    job.report=result.report||'';
+    const meta=reportMetadata(job.report);if(meta.title){job.title=meta.title;job.channel=meta.channel||job.channel;}
+    if(result.code!==0){
+      job.status='failed';job.phase='queued';job.stage='The video engine could not finish.';
+      job.error=job.report.split('## Unavailable evidence').at(-1).trim().slice(0,3000)||'No usable evidence was returned.';
+      job.finishedAt=new Date().toISOString();return;
+    }
+    if(job.engine==='local')job.evidenceReady=Boolean(job.report);
+    if(usesAI(job)&&!(job.phase==='export'&&job.content)){
+      job.phase='analyze';job.stage='Local extraction complete. Preparing your outputs with your selected provider…';
+      // Never spend an AI request while the evidence behind it cannot be saved.
+      if(!await persist(job))return pause(job);
+      if(signal.aborted)return;
+      job.content=await synthesize(job,{dataDir,signal,onLog:log=>{job.stage=log;},onTiming:timing=>{
+        Object.assign(job.timings,timing);
+        console.error(JSON.stringify({timings:{id:job.id,...job.timings}}));
+      }});
+    }
+    if(!job.content){
+      job.content=job.engine==='gemini'
+        ?job.report.split('## Answer (from Gemini)\n')[1]?.replace(/^\s*_[\s\S]*?_\s*/,'').trim()||job.report
+        :job.report;
+    }
+    // Save the finished output before anything else can fail. If this write fails it is kept and retried.
+    job.phase='export';await persist(job);
+    if(signal.aborted)return;
+    if(job.output?.type==='obsidian'&&!job.note){
+      job.stage='Saving your note to Obsidian…';
+      try{job.note=await saveNote(job,job.output.folder,job.output.vault);delete job.noteError;}
+      catch(error){job.noteError=error.message;}
+    }
+    job.status='completed';job.phase='done';
+    job.stage=job.engine==='gemini'||usesAI(job)?'Your outputs are ready.':'Local evidence is ready.';
+    job.finishedAt=new Date().toISOString();
+  }
+  function pause(job){job.status='queued';job.stage=`Paused. ${storageError} YT Watcher will keep trying.`;}
   const server=http.createServer(async(req,res)=>{
     const json=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
     try{
@@ -242,7 +336,8 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
       if(req.headers.origin&&req.headers.origin!==`http://${host}`)return json(403,{error:'Cross-origin requests are disabled.'});
       if(url.pathname.startsWith('/api/')){
         const provided=String(req.headers['x-watcher-token']||url.searchParams.get('token')||'');
-        if(provided.length!==token.length||!timingSafeEqual(Buffer.from(provided),Buffer.from(token)))return json(401,{error:'Reopen YT Watcher to connect this window.'});
+        const given=Buffer.from(provided),expected=Buffer.from(token);
+        if(given.length!==expected.length||!timingSafeEqual(given,expected))return json(401,{error:'Reopen YT Watcher to connect this window.'});
         let body={};
         if(['POST','PUT','PATCH'].includes(req.method)){
           if(!req.headers['content-type']?.startsWith('application/json'))return json(415,{error:'Use JSON requests.'});
@@ -250,7 +345,7 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
         }
         if(req.method==='GET'&&url.pathname==='/api/bootstrap'){
           let status;try{status=await readStatus();}catch(e){status={error:e.message,geminiReady:false,tools:{}};}
-          return json(200,{modes:MODES,prompts:settings.prompts,defaultEngine:settings.defaultEngine,defaultAnalysis:settings.defaultAnalysis,obsidian:await obsidianStatus(),providers:await providerStatus(),setup:setupSnapshot(),status,runs:[...jobs.values()].map(publicJob)});
+          return json(200,{modes:MODES,prompts:settings.prompts,defaultEngine:settings.defaultEngine,defaultAnalysis:settings.defaultAnalysis,obsidian:await obsidianStatus(),providers:await providerStatus(),setup:setupSnapshot(),status,storage:{notices:store.notices,error:storageError},runs:[...jobs.values()].map(publicJob)});
         }
         if(req.method==='GET'&&url.pathname==='/api/setup'){
           let status;try{status=await readStatus();}catch(e){status={error:redact(e.message),local:{ready:false,whisperxReady:false,missingTools:[]}};}
@@ -276,7 +371,9 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
           if(obsidianVault&&obsidianVault!==settings.obsidianVault){try{if(!(await fs.stat(obsidianVault)).isDirectory())throw Error();}catch{return json(400,{error:'That Obsidian vault folder does not exist.'});}}
           if(!Array.isArray(obsidianFolders)||obsidianFolders.length>40||obsidianFolders.some(f=>!validFolder(f)))return json(400,{error:'Use folder names inside your vault.'});
           if(!Array.isArray(obsidianExcluded)||obsidianExcluded.length>40||obsidianExcluded.some(f=>!validFolder(f)))return json(400,{error:'Hide up to 40 folders, using their names inside your vault.'});
-          settings={prompts:body.prompts.map(({id,name,text})=>({id,name,text})),defaultEngine:body.defaultEngine,defaultAnalysis:body.defaultAnalysis||settings.defaultAnalysis,obsidianVault,obsidianFolders:[...new Set(obsidianFolders.map(f=>f.trim()))],obsidianExcluded:[...new Set(obsidianExcluded.map(f=>f.trim()))]};await atomic('settings.json',settings);return json(200,{...settings,obsidian:await obsidianStatus()});
+          const next={prompts:body.prompts.map(({id,name,text})=>({id,name,text})),defaultEngine:body.defaultEngine,defaultAnalysis:body.defaultAnalysis||settings.defaultAnalysis,obsidianVault,obsidianFolders:[...new Set(obsidianFolders.map(f=>f.trim()))],obsidianExcluded:[...new Set(obsidianExcluded.map(f=>f.trim()))]};
+          try{await store.saveSettings(next);}catch(error){throw new StorageError('WRITE',`${describeStorageError(error)} Your settings were not changed.`,error);}
+          settings=next;return json(200,{...settings,obsidian:await obsidianStatus()});
         }
         if(req.method==='POST'&&url.pathname==='/api/runs'){
           let run;try{run=validateRun(body);}catch(e){return json(400,{error:e.message});}
@@ -286,27 +383,20 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
             run.output.vault = destination.vault;
             if(!destination.folders.includes(run.output.folder))return json(400,{error:'Choose an available folder in your Obsidian vault.'});
           }
-          if([...jobs.values()].filter(j=>['queued','running'].includes(j.status)).length>=10)return json(429,{error:'The queue is full. Wait for a run to finish.'});
-          if(setupTask)return json(409,{error:'Local setup is running. Wait for WhisperX to finish installing.'});
-          if(run.engine==='local'&&!runProcess){
-            const status=await readStatus();
-            if(!status.local?.ready)return json(400,{error:'Install local video tools and WhisperX in Settings before starting a local run.'});
-            const error=await connectionError(run.analysis);if(error)return json(400,{error});
-          }
-          if(run.engine==='gemini'&&!runProcess){const s=await readStatus();if(!s.geminiReady)return json(400,{error:'No Gemini key is configured. Add it to your existing watch configuration first.'});}
-          const blocked=queueError();if(blocked)return json(409,{error:blocked});
-          const job={...run,id:randomUUID(),createdAt:new Date().toISOString(),status:'queued',stage:'Waiting in queue',title:null,channel:null};await enqueue(job);void fillTitle(job);return json(201,job);
+          const problem=await preflight(run);if(problem)return json(problem.status,{error:problem.error});
+          const job={...run,id:randomUUID(),createdAt:new Date().toISOString(),status:'queued',phase:'queued',stage:'Waiting in queue',title:null,channel:null};await enqueue(job);void fillTitle(job);return json(201,await full(job));
         }
-        const match=url.pathname.match(/^\/api\/runs\/([a-f0-9-]+)(?:\/(cancel|export|frame|regenerate|obsidian|skill))?$/);
-        if(match){const job=jobs.get(match[1]);if(!job)return json(404,{error:'Run not found.'});
-          if(req.method==='GET'&&!match[2]){const skill=extractSkill(job.content);return json(200,{...job,skill:skill&&{name:skill.name,description:skill.description}});}
+        const match=url.pathname.match(/^\/api\/runs\/([a-f0-9-]+)(?:\/(cancel|export|frame|regenerate|resume|obsidian|skill))?$/);
+        if(match){const job=jobs.get(match[1]);if(!job||removing.has(job.id))return json(404,{error:'Run not found.'});
+          if(req.method==='GET'&&!match[2]){const view=await full(job),skill=extractSkill(view.content);return json(200,{...view,skill:skill&&{name:skill.name,description:skill.description}});}
           if(req.method==='POST'&&match[2]==='obsidian'){
-            if(job.status!=='completed'||!job.content||(job.engine==='local'&&!['codex','claude'].includes(job.analysis)))return json(409,{error:'Only finished AI outputs can be saved to Obsidian.'});
-            try{job.note=await saveNote(job, body.folder);delete job.noteError;await persist();return json(200,job);}catch(e){return json(400,{error:e.message});}
+            const view=await full(job);
+            if(job.status!=='completed'||!view.content||(job.engine==='local'&&!['codex','claude'].includes(job.analysis)))return json(409,{error:'Only finished AI outputs can be saved to Obsidian.'});
+            try{job.note=await saveNote(view, body.folder);delete job.noteError;await persist(job);return json(200,await full(job));}catch(e){return json(400,{error:e.message});}
           }
           // GET shows the exact skill and destination. POST installs it only with the sha256 from that preview.
           if (match[2] === 'skill' && ['GET', 'POST'].includes(req.method)) {
-            const skill = extractSkill(job.content);
+            const skill = extractSkill((await full(job)).content);
             if (!skill) return json(404, {error: 'This output has no agent skill. Run it with the Agent skill output selected.'});
             const target = req.method === 'GET' ? url.searchParams.get('target') : body?.target;
             if (!['claude', 'codex'].includes(target)) return json(400, {error: 'Choose Claude Code or Codex.'});
@@ -319,7 +409,8 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
             }
           }
           if(req.method==='POST'&&match[2]==='regenerate'){
-            if(job.engine!=='local'||!job.report||['queued','running'].includes(job.status)||
+            const {report}=await full(job);
+            if(job.engine!=='local'||!report||['queued','running'].includes(job.status)||
                !(job.evidenceReady||job.status==='completed'||job.stage==='Processing stopped.')){
               return json(409,{error:'This workspace has no completed local evidence to reuse.'});
             }
@@ -328,25 +419,49 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
             if (run.output.type === 'obsidian') run.output.vault = settings.obsidianVault;
             const unavailable=await connectionError(run.analysis);
             if(unavailable)return json(400,{error:unavailable});
-            if(!jobs.has(job.id))return json(404,{error:'The original workspace was deleted.'});
+            if(!jobs.has(job.id)||removing.has(job.id))return json(404,{error:'The original workspace was deleted.'});
             const blocked=queueError();if(blocked)return json(409,{error:blocked});
             const next={...run,id:randomUUID(),evidenceId:job.evidenceId||job.id,evidenceReady:true,
-              report:job.report,title:job.title,channel:job.channel,createdAt:new Date().toISOString(),status:'queued',stage:'Waiting to analyze saved evidence'};
+              phase:'analyze',report,title:job.title,channel:job.channel,createdAt:new Date().toISOString(),status:'queued',stage:'Waiting to analyze saved evidence'};
             await enqueue(next);
-            return json(201,next);
+            return json(201,await full(next));
+          }
+          if(req.method==='POST'&&match[2]==='resume'){
+            const resumable=()=>['interrupted','failed','cancelled'].includes(job.status)&&jobs.has(job.id)&&!removing.has(job.id);
+            if(!resumable())return json(409,{error:'Only a run that stopped before finishing can be resumed.'});
+            const view=await full(job),reuse=['analyze','export'].includes(job.phase)&&Boolean(view.report);
+            const problem=await preflight(job,{needsEvidence:!reuse,needsProvider:!(job.phase==='export'&&view.content)});
+            if(problem)return json(problem.status,{error:problem.error});
+            if(!resumable())return json(409,{error:'This run has already been resumed or deleted.'});
+            job.status='queued';job.stage='Waiting in queue';job.queuedAt=new Date().toISOString();delete job.error;delete job.finishedAt;
+            await persist(job);void pump();return json(202,await full(job));
           }
           if(req.method==='POST'&&match[2]==='cancel'){
-            if(['queued','running'].includes(job.status)){if(active?.id===job.id){job.stage='Stopping processing…';active.controller.abort();}else{job.status='cancelled';job.stage='Cancelled by you.';job.finishedAt=new Date().toISOString();}await persist();}return json(200,job);
+            if(['queued','running'].includes(job.status)){if(active?.id===job.id){job.stage='Stopping processing…';active.stop??='cancel';active.controller.abort();}else{job.status='cancelled';job.stage='Cancelled by you.';job.finishedAt=new Date().toISOString();}await persist(job);}return json(200,await full(job));
           }
-          if(req.method==='DELETE'&&!match[2]){if(['queued','running'].includes(job.status))return json(409,{error:'Cancel this run before deleting it.'});jobs.delete(job.id);await persist();const evidenceId=job.evidenceId||job.id;if(![...jobs.values()].some(j=>(j.evidenceId||j.id)===evidenceId))await fs.rm(path.join(dataDir,'evidence',evidenceId),{recursive:true,force:true});return json(200,{deleted:true});}
+          if(req.method==='DELETE'&&!match[2]){
+            if(['queued','running'].includes(job.status))return json(409,{error:'Cancel this run before deleting it.'});
+            if(active?.id===job.id)await active.done; // Finished, but its last save is still being written.
+            if(!jobs.has(job.id)||removing.has(job.id)||['queued','running'].includes(job.status))return json(409,{error:'This run changed. Try again.'});
+            removing.add(job.id);
+            try{await store.remove(job.id);jobs.delete(job.id);}
+            catch(error){throw new StorageError('WRITE',`${describeStorageError(error)} This run was not deleted.`,error);}
+            finally{removing.delete(job.id);}
+            saved(job.id);
+            // Several runs can share one set of evidence. Damaged runs may refer to it too, so keep it if there are any.
+            const evidenceId=job.evidenceId||job.id;
+            if(!store.unreadable.length&&![...jobs.values()].some(j=>(j.evidenceId||j.id)===evidenceId))await fs.rm(path.join(dataDir,'evidence',evidenceId),{recursive:true,force:true});
+            return json(200,{deleted:true});
+          }
           if(req.method==='GET'&&match[2]==='export'){
-            const text=`# ${job.title||`${job.kind==='short-form'?'Short-form video':'YouTube video'} ${job.videoId}`}\n\nSource: ${job.url}${job.channel?`\nChannel: ${job.channel}`:''}\nCreated: ${job.createdAt.slice(0,10)}\n\n${job.prompts?.length ? buildPrompt(job) + '\n\n' : ''}Outputs: ${job.modes.map(modeName).join(', ')}${job.goal?`\nGoal: ${job.goal}`:''}\n\n${job.engine==='local'&&!['codex','claude'].includes(job.analysis)?'Local evidence only. No AI model has processed this video yet.\n\n':''}${linkTimestamps(job.content||job.report||job.error||'No output yet.',job.url)}\n`;
+            const view=await full(job);if(view.damaged)return json(409,{error:'The saved text for this run is missing or damaged, so it cannot be exported.'});
+            const text=`# ${job.title||`${job.kind==='short-form'?'Short-form video':'YouTube video'} ${job.videoId}`}\n\nSource: ${job.url}${job.channel?`\nChannel: ${job.channel}`:''}\nCreated: ${job.createdAt.slice(0,10)}\n\n${job.prompts?.length ? buildPrompt(job) + '\n\n' : ''}Outputs: ${job.modes.map(modeName).join(', ')}${job.goal?`\nGoal: ${job.goal}`:''}\n\n${job.engine==='local'&&!['codex','claude'].includes(job.analysis)?'Local evidence only. No AI model has processed this video yet.\n\n':''}${linkTimestamps(view.content||view.report||job.error||'No output yet.',job.url)}\n`;
             res.writeHead(200,{'Content-Type':'text/markdown; charset=utf-8','Content-Disposition':`attachment; filename="${noteName(job.title||job.videoId).replace(/[^\x20-\x7e]/g,'_')}.md"`});return res.end(text);
           }
           if(req.method==='GET'&&match[2]==='frame'){
-            const n=Number(url.searchParams.get('index'));const frames=[...(job.report||'').matchAll(/- `([^`]+\.(?:jpg|png))` \(t=([^,)]+)/g)];
+            const n=Number(url.searchParams.get('index'));const frames=[...((await full(job)).report||'').matchAll(/- `([^`]+\.(?:jpg|png))` \(t=([^,)]+)/g)];
             if(!Number.isInteger(n)||n<0||n>=frames.length)return json(404,{error:'Frame not found.'});
-            const frame=await fs.realpath(frames[n][1]);const base=await fs.realpath(path.join(dataDir,'evidence',job.evidenceId||job.id));
+            let frame,base;try{frame=await fs.realpath(frames[n][1]);base=await fs.realpath(path.join(dataDir,'evidence',job.evidenceId||job.id));}catch{return json(404,{error:'Frame not found.'});}
             if(!frame.startsWith(base+path.sep))return json(403,{error:'Frame is outside this run.'});
             res.writeHead(200,{'Content-Type':frame.endsWith('.png')?'image/png':'image/jpeg','Cache-Control':'private, max-age=3600'});return res.end(await fs.readFile(frame));
           }
@@ -357,7 +472,7 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
       const files={'/':'index.html','/app.js':'app.js','/style.css':'style.css','/icon.svg':'icon.svg'};
       const file=files[url.pathname];if(!file)return json(404,{error:'Not found.'});
       res.setHeader('Content-Type',{'html':'text/html; charset=utf-8','js':'text/javascript; charset=utf-8','css':'text/css; charset=utf-8','svg':'image/svg+xml'}[file.split('.').at(-1)]);res.end(await fs.readFile(path.join(ROOT,'web',file)));
-    }catch(e){if(!res.headersSent)json(500,{error:e.message});else res.end();}
+    }catch(e){if(!res.headersSent)json(e instanceof StorageError?503:500,{error:e.message});else res.end();}
   });
   async function listen(port=0){await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});return `http://127.0.0.1:${server.address().port}/#${token}`;}
   async function dispatch(route,method='GET',body,extraHeaders={}) {
@@ -372,11 +487,17 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
       res.on('error',reject);server.emit('request',req,res);req.end(body===undefined?'':JSON.stringify(body));
     });
   }
-  async function close(){closing=true;setupController?.abort();if(setupTask)await setupTask;const running=active;running?.controller.abort();if(running)await running.done;await persist();if(server.listening)await new Promise(r=>server.close(r));}
+  async function close(){closing=true;setupController?.abort();if(setupTask)await setupTask;
+    clearTimeout(retryTimer);
+    const running=active;if(running){running.stop??='shutdown';running.controller.abort();await running.done;}
+    // One last try for anything not yet on disk. A failing disk must not stop the app from closing.
+    for(const id of [...dirty])if(jobs.has(id))await persist(jobs.get(id));
+    await store.close();
+    if(server.listening)await new Promise(r=>server.close(r));}
   return {server,listen,close,dispatch,dataDir};
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  const app=await createApp();const url=await app.listen(Number(process.env.PORT||0));
+  const app=await createApp().catch(error=>{console.error(error.message);process.exit(1);});const url=await app.listen(Number(process.env.PORT||0));
   console.log(JSON.stringify({url}));
   for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{void app.close().then(()=>process.exit(0));});
 }

@@ -7,7 +7,7 @@ import {createApp} from '../src/server.mjs';
 import {prepareSynthesis} from '../src/synthesize.mjs';
 import {codexPolicy,providerEnv,providerError} from '../src/provider-security.mjs';
 import {claudeArgs} from '../src/synthesize.mjs';
-import {redact,redactForDiagnostics} from '../src/runtime.mjs';
+import {redact,redactForDiagnostics,runChild} from '../src/runtime.mjs';
 import {spawn} from 'node:child_process';
 import readline from 'node:readline';
 import vm from 'node:vm';
@@ -122,6 +122,7 @@ test('every API method needs the token, the loopback host, the same origin and J
   }
   for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
     assert.equal(await status({'x-watcher-token': '0'.repeat(64)}, method), 401, method);
+    assert.equal(await status({'x-watcher-token': 'é'.repeat(64)}, method), 401, method);
     assert.equal(await status({'x-watcher-token': 'short'}, method), 401, method);
   }
   assert.equal(await status({'x-watcher-token': ''}, 'GET', '/api/runs?token=' + '0'.repeat(64)), 401);
@@ -151,7 +152,7 @@ test('the frame route serves only files inside its own evidence folder', {skip: 
     await fs.writeFile(path.join(dir, 'real.jpg'), 'frame');
     await fs.symlink(secret, path.join(dir, 'link.jpg'));
     const files = [path.join(dir, 'real.jpg'), secret, path.join(dir, 'link.jpg'),
-      `${dir}/../${path.basename(sibling)}/a.jpg`, path.join(sibling, 'a.jpg')];
+      `${dir}/../${path.basename(sibling)}/a.jpg`, path.join(sibling, 'a.jpg'), path.join(dir, 'gone.jpg')];
     return {code: 0, report: files.map(file => `- \`${file}\` (t=00:01)`).join('\n')};
   }});
   dataDir = fixtureApp.dataDir;
@@ -164,7 +165,10 @@ test('the frame route serves only files inside its own evidence folder', {skip: 
     assert.equal(result.status, 403, `index ${index}`);
     assert.doesNotMatch(result.data.toString(), /secret/);
   }
-  for (const index of ['5', '-1', '0.5', 'x', '__proto__']) assert.equal((await frame(index)).status, 404, index);
+  const missing = await frame(5);
+  assert.equal(missing.status, 404);
+  assert.ok(!missing.data.toString().includes(dataDir), 'the error does not reveal a local path');
+  for (const index of ['6', '-1', '0.5', 'x', '__proto__']) assert.equal((await frame(index)).status, 404, index);
   assert.equal((await app.dispatch('/api/runs/..%2f..%2fetc/frame?index=0')).status, 404);
 });
 
@@ -371,4 +375,13 @@ test('hidden Obsidian folders are user settings, and upgrades keep the three old
     assert.deepEqual(saved.body.obsidian.folders, ['Econ', 'machine learning crash course', 'Notes']);
   });
   await withApp('upgrade', null, async (save, status) => assert.deepEqual((await status()).excluded, ['finance']));
+});
+
+test('trimming long error output never leaves part of a credential behind', async () => {
+  const secret = 'sk-ant-' + 'A1b2'.repeat(12);
+  // Place the credential across the point where the kept output starts.
+  const script = `process.stderr.write('x'.repeat(500) + ' ${secret} ' + 'y'.repeat(5970))`;
+  const {stderr} = await runChild(process.execPath, ['-e', script]);
+  assert.ok(stderr.length <= 6000);
+  assert.doesNotMatch(stderr, /A1b2/);
 });

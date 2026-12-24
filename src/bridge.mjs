@@ -1,7 +1,11 @@
 // Native transport: the same API handlers as the browser server, over private stdio.
 import readline from 'node:readline';
 import {createApp} from './server.mjs';
-const app=await createApp();
+// When the data folder cannot be opened, keep the window connected and let every request explain why.
+const app=await createApp().catch(error=>{
+  console.error(error.message);
+  return {close:async()=>{},dispatch:async()=>({status:503,headers:{'content-type':'application/json'},body:{error:error.message}})};
+});
 const input=readline.createInterface({input:process.stdin,crlfDelay:Infinity});
 function emit(value){process.stdout.write(JSON.stringify(value)+'\n');}
 emit({ready:true});

@@ -1,0 +1,52 @@
+# Architecture
+
+YT Watcher runs on one Mac. The interface, queue, transcription and history are local. When Codex, Claude Code or
+Gemini is selected, that provider receives the video evidence or link, so those runs are not offline.
+
+```mermaid
+flowchart LR
+  shell["Mac shell (Swift, WebKit)"] -->|JSON lines over stdio| bridge[bridge.mjs]
+  browser[Browser mode] -->|loopback HTTP + token| api
+  bridge --> api["API and queue (server.mjs)"]
+  api --> store["Storage (storage.mjs)"]
+  api --> runner["Video engine (runner.py, vendor/watch)"]
+  api --> ai["AI step (synthesize.mjs)"]
+  runner --> tools[yt-dlp, FFmpeg, WhisperX]
+  runner -->|Gemini mode only| gemini[Gemini]
+  ai --> cli[Codex or Claude Code CLI]
+  store --> disk[(Data folder)]
+```
+
+## How a run moves
+
+One run is processed at a time. `status` is what people see. `phase` is the next unfinished step, saved with the run.
+
+```mermaid
+stateDiagram-v2
+  [*] --> queued
+  queued --> evidence: download, transcribe, choose frames
+  evidence --> analyze: evidence saved
+  analyze --> export: AI output saved
+  export --> done: note saved, if requested
+  evidence --> stopped
+  analyze --> stopped
+  export --> stopped
+  stopped --> queued: Resume or Try again
+```
+
+`stopped` is one of three statuses: `failed`, `cancelled` (by the person) or `interrupted` (the app closed).
+
+| Rule | Why |
+|---|---|
+| Each step is saved before the next one starts | Resuming skips finished work |
+| The AI step never starts while evidence cannot be saved | A result should not depend on evidence that may be lost |
+| AI output is saved before the Obsidian export | An export problem cannot lose it |
+| Reopening the app never restarts a run | AI usage needs a deliberate choice |
+| If saving fails, the queue pauses and retries (5 s, up to 60 s) | A full disk is usually temporary |
+| Text of finished runs is read from disk when needed | Memory does not grow with history |
+
+If the app is killed after the AI answers but before the output is saved, that answer is lost and resuming asks again.
+If it is killed between writing an Obsidian note and recording it, resuming writes a second, numbered note.
+
+Storage is described in [ADR 1](adr/0001-file-storage.md).
+Trust boundaries and protections are in the [threat model](THREAT_MODEL.md).

@@ -103,8 +103,9 @@ export async function runChild(executable,args,{cwd,env=runtimeEnv(),input='',si
     signal?.addEventListener('abort',abort,{once:true});
     proc.on('error',e=>finish(Error(`${label} could not start: ${e.message}`)));
     proc.stdout.on('data',chunk=>{if(stopError)return;stdout+=chunk;if(stdout.length>maxOutput)return stop(Error(`${label} output exceeded the size limit.`));onStdout?.(String(chunk));});
-    proc.stderr.on('data',chunk=>{stderr=(stderr+chunk).slice(-6000);onLog?.(redact(String(chunk)));});
-    proc.on('close',code=>{if(stopError)signalTree(true);finish(stopError,{code,stdout,stderr:redact(stderr)});});
+    proc.stderr.on('data',chunk=>{stderr=(stderr+chunk).slice(-12000);onLog?.(redact(String(chunk)));});
+    // Redact before the final cut, so half a credential is never left behind.
+    proc.on('close',code=>{if(stopError)signalTree(true);finish(stopError,{code,stdout,stderr:redact(stderr).slice(-6000)});});
     proc.stdin.on('error',()=>{});proc.stdin.end(input);
     if(signal?.aborted)abort();
   });
