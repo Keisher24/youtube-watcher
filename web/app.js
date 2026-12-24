@@ -272,6 +272,7 @@ function renderCreate() {
   if (d.outputType === 'obsidian' && !folders.includes(d.folder)) d.folder = '';
   $('#page').innerHTML = `
   ${!state.status.local?.ready ? '<div class="notice warn stack">Local video processing isn’t set up yet. <button type="button" class="link" data-go="settings">Set it up</button></div>' : ''}
+  ${storageNotices()}
   <form id="createForm" class="create" autocomplete="off">
     <section class="hero">${equalizer}
       <div>
@@ -505,6 +506,7 @@ function renderLibrary() {
   <header class="page-head split"><div><h1>Library</h1><p>Every video you’ve analyzed, newest first.</p></div>
     <input id="librarySearch" class="search" type="search" aria-label="Search library" placeholder="Search titles, channels, goals…" value="${esc(state.filter)}">
   </header>
+  ${storageNotices()}
   <div class="sources" role="group" aria-label="Video source">
     ${['all', 'create', 'shortForm'].map(id => `<button data-source="${id}" aria-pressed="${state.source === id}">${id === 'all' ? 'All videos' : pageNames[id]}</button>`).join('')}
   </div>
@@ -553,6 +555,8 @@ async function openRun(id) {
 }
 const frameList = r => [...(r.report || '').matchAll(/- `([^`]+\.(?:jpg|png))` \(t=([^,)]+)/g)];
 function canRerun(r) { return !PENDING.includes(r.status) && r.engine === 'local' && r.report && (r.evidenceReady || r.status === 'completed' || r.stage === 'Processing stopped.'); }
+const canResume = r => ['interrupted', 'failed', 'cancelled'].includes(r.status);
+const storageNotices = () => [state.storage?.error, ...(state.storage?.notices || [])].filter(Boolean).map(text => `<div class="notice warn stack" role="status">${esc(text)}</div>`).join('');
 function otherProvider(r) { return r.analysis === 'codex' ? 'claude' : r.analysis === 'claude' ? 'codex' : preferredProvider(); }
 function obsidianUrl(note) { return `obsidian://open?vault=${encodeURIComponent(note.vault)}&file=${encodeURIComponent(note.path.replace(/\.md$/, ''))}`; }
 
@@ -577,6 +581,7 @@ function renderResult() {
         <button class="button small" id="openSource">Open video ↗</button>
         ${r.content || r.report ? '<button class="button small" id="copyOutput">Copy</button><button class="button small" id="exportOutput">Export .md</button>' : ''}
         ${canSave ? `<span class="inline-form"><select id="noteFolder" aria-label="Obsidian folder">${folders.map(f => `<option ${f === r.output?.folder ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select><button class="button small" id="saveNote">Save to Obsidian</button></span>` : ''}
+        ${canResume(r) ? `<button class="button small" id="resumeRun" title="Continue from the last saved step">${r.status === 'failed' ? 'Try again' : 'Resume'}</button>` : ''}
         ${rerun ? `<span class="rerun-controls"><select id="rerunProvider" aria-label="Provider">${PROVIDERS.map(id => `<option value="${id}" ${id === other ? 'selected' : ''}>${LABEL[id]}</option>`).join('')}</select><span class="model-picker" id="rerunModel"></span><button class="button small" id="rerun">Rerun</button></span>` : ''}
         <span class="spacer"></span>
         ${pending ? '<button class="button small danger" id="cancelRun">Cancel</button>' : '<button class="button small danger" id="deleteRun">Delete</button>'}
@@ -586,12 +591,13 @@ function renderResult() {
   <div class="stack">
     ${pending ? `<div class="progress">${mascot('busy')}<div><strong id="progressStage">${esc(r.stage)}</strong><p>Long videos and local transcription can take several minutes. You can keep using the app.</p></div></div>` : ''}
     ${r.error ? `<div class="error-box">${esc(r.error)}</div>` : ''}
+    ${r.damaged ? '<div class="error-box">Some saved text for this video is missing or damaged. The files have not been changed.</div>' : ''}
     ${timingsOf(r)}
     ${r.note ? `<div class="notice"><span>Saved to Obsidian: <strong>${esc(r.note.path)}</strong></span><button class="link" id="openNote">Open in Obsidian ↗</button></div>` : ''}
     ${r.noteError ? `<div class="error-box">Couldn’t save to Obsidian: ${esc(r.noteError)}</div>` : ''}
     ${!pending && r.engine === 'local' && !PROVIDERS.includes(r.analysis) ? '<div class="notice">Only the transcript and frames were saved. Choose Codex or Claude and press Rerun to get notes.</div>' : ''}
     ${r.skill ? `<div class="card skill-card">
-      <div><h3>Agent skill · <code>${esc(r.skill.name)}</code></h3><p>${esc(r.skill.description)}</p><p>Read the skill in the notes below first. Your assistant will follow these instructions.</p></div>
+      <div><h3>Agent skill · <code>${esc(r.skill.name)}</code></h3><p>${esc(r.skill.description)}</p><p>Your assistant will follow these instructions. You’ll see the full text before anything is added.</p></div>
       <div class="toolbar"><button class="button small" data-install="claude">Add to Claude Code</button><button class="button small" data-install="codex">Add to Codex</button><button class="button small" id="copySkill">Copy SKILL.md</button></div>
     </div>` : ''}
   </div>
@@ -620,6 +626,10 @@ function renderResult() {
   if ($('#cancelRun')) $('#cancelRun').onclick = async () => {
     try { state.run = await post(`/runs/${r.id}/cancel`); renderResult(); await refreshRuns(); } catch (e) { toast(e.message); }
   };
+  if ($('#resumeRun')) $('#resumeRun').onclick = async e => {
+    e.target.disabled = true;
+    try { state.run = await post(`/runs/${r.id}/resume`); renderResult(); await refreshRuns(); } catch (error) { toast(error.message); e.target.disabled = false; }
+  };
   if ($('#deleteRun')) $('#deleteRun').onclick = async () => {
     if (!confirm('Delete this video and its saved transcript and frames?')) return;
     try { await api(`/runs/${r.id}`, {method: 'DELETE'}); await refreshRuns(); navigate('library'); toast('Deleted.'); } catch (e) { toast(e.message); }
@@ -647,23 +657,61 @@ async function rerunWith(analysis) {
     if (state.run?.id === r.id) await openRun(next.id);
   } catch (error) { toast(error.message); }
 }
-async function installSkill(button) {
-  const r = state.run, target = button.dataset.install, overwrite = button.dataset.overwrite === '1';
+// Same characters that src/skill-install.mjs counts. Showing them keeps hidden text from passing review.
+const HIDDEN = /[\p{Cf}\p{Zl}\p{Zp}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ufe00-\ufe0e\u{e0100}-\u{e01ef}]|\r(?!\n)/gu;
+const showHidden = text => esc(text).replace(HIDDEN, c => `<mark>U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}</mark>`);
+const homePath = file => file.replace(/^\/Users\/[^/]+/, '~');
+
+// Nothing is written until the user approves this exact text: the server checks the hash it sent.
+async function installSkill(button, message = '') {
+  const run = state.run, target = button.dataset.install, assistant = target === 'claude' ? 'Claude Code' : 'Codex';
+  let skill;
   button.disabled = true;
-  try {
-    const res = await rawApi(`/runs/${r.id}/skill`, {method: 'POST', body: JSON.stringify({target, overwrite})});
-    if (res.status === 409 && res.body.exists) {
-      button.dataset.overwrite = '1';
-      button.textContent = 'Replace existing skill';
-      toast(`${res.body.error} Click again to replace it.`);
-    } else if (res.status >= 400) throw Error(res.body.error || 'Could not add the skill.');
-    else {
-      delete button.dataset.overwrite;
-      button.textContent = target === 'claude' ? 'Added to Claude Code ✓' : 'Added to Codex ✓';
-      toast(`Saved to ${res.body.path.replace(/^\/Users\/[^/]+/, '~')}`);
-    }
-  } catch (e) { toast(e.message); }
+  try { skill = await api(`/runs/${run.id}/skill?target=${target}`); }
+  catch (e) { toast(e.message); return; }
   finally { button.disabled = false; }
+  if (!button.isConnected) return;
+
+  const dialog = document.createElement('dialog');
+  dialog.className = 'card skill-dialog';
+  dialog.setAttribute('aria-labelledby', 'skillTitle');
+  dialog.innerHTML = `
+    <h2 id="skillTitle">Add ${esc(skill.name)} to ${assistant}?</h2>
+    <p class="hint">An AI wrote this from a video. ${assistant} will follow it as instructions, so read all of it first.</p>
+    <div class="error-box" role="alert" ${message ? '' : 'hidden'}>${esc(message)}</div>
+    ${skill.warnings.length ? `<div class="notice warn"><div><strong>Worth checking</strong><ul>${skill.warnings.map(w => `<li>${esc(w.message)}</li>`).join('')}</ul>These hints are automatic and can miss things.</div></div>` : ''}
+    <pre tabindex="0" autofocus role="region" aria-label="Full skill text">${showHidden(skill.body)}</pre>
+    <p class="hint">Saves to <code>${esc(homePath(skill.path))}</code></p>
+    ${skill.exists ? `<p class="hint">${skill.unchanged ? 'This exact version is already there.' : 'A skill with this name is already there. The current version is kept beside it as a backup.'}</p>` : ''}
+    <div class="toolbar"><button class="button" data-close>${skill.unchanged ? 'Close' : 'Cancel'}</button>${skill.unchanged ? '' : `<button class="button primary" data-approve>${skill.exists ? 'Replace existing skill' : `Add to ${assistant}`}</button>`}</div>`;
+  // Keep app-wide shortcuts such as ⌘N from changing the page behind the dialog.
+  dialog.onkeydown = e => e.stopPropagation();
+  dialog.onclose = () => dialog.remove();
+  $('[data-close]', dialog).onclick = () => dialog.close();
+  const approve = $('[data-approve]', dialog);
+  if (approve) approve.onclick = async () => {
+    approve.disabled = true;
+    try {
+      const res = await rawApi(`/runs/${run.id}/skill`, {method: 'POST', body: JSON.stringify({target, sha256: skill.sha256, overwrite: skill.exists})});
+      if (res.status === 409) {
+        // The skill or the destination changed since this preview, so show the new state for approval.
+        dialog.close();
+        await installSkill(button, res.body.error);
+        return;
+      }
+      if (res.status >= 400) throw Error(res.body.error || 'Could not add the skill.');
+      dialog.close();
+      button.textContent = `Added to ${assistant} ✓`;
+      toast(`Saved to ${homePath(res.body.path)}`);
+    } catch (e) {
+      const box = $('.error-box', dialog);
+      box.textContent = e.message;
+      box.hidden = false;
+      approve.disabled = false;
+    }
+  };
+  document.body.append(dialog);
+  dialog.showModal();
 }
 async function exportRun() {
   const r = state.run;
@@ -838,6 +886,9 @@ function renderSettings() {
       <label class="label" for="vaultPath">Vault folder</label>
       <div class="vault-row"><input id="vaultPath" value="${esc(o.vault)}" placeholder="/Users/you/Documents/My Vault"><button class="button" id="saveVault">Save</button></div>
       <p class="hint">Each video becomes a new note named after the video. Existing notes are never changed.</p>
+      <label class="label mt" for="hiddenFolders">Folders to hide <small>One per line</small></label>
+      <div class="vault-row"><textarea id="hiddenFolders" rows="3" aria-describedby="hiddenHint">${esc((o.excluded || []).join('\n'))}</textarea><button class="button" id="saveHidden">Save</button></div>
+      <p class="hint" id="hiddenHint">Hidden folders are not offered when you save a note.</p>
     </section>
     <section class="card">
       <div class="card-head"><h2>Video processing</h2><span class="pill ${local.ready ? 'ok' : 'warn'}">${local.platformError ? 'Unsupported Mac' : local.ready ? 'Ready' : 'Setup needed'}</span></div>
@@ -862,9 +913,19 @@ function renderSettings() {
   $('#defaultEngine').onchange = async e => {
     try { await saveSettings({defaultEngine: e.target.value}); state.draft.engine = state.defaultEngine; saveDraft(); toast('Default updated.'); } catch (error) { toast(error.message); }
   };
-  $('#saveVault').onclick = async () => {
-    try { await saveSettings({obsidianVault: $('#vaultPath').value.trim(), obsidianFolders: []}); renderSettings(); toast('Vault saved. Choose a folder when saving your notes.'); } catch (e) { toast(e.message); }
+  // Both buttons save both fields, so refreshing the page never drops an unsaved edit in the other one.
+  const saveObsidian = message => async () => {
+    try {
+      await saveSettings({
+        obsidianVault: $('#vaultPath').value.trim(), obsidianFolders: [],
+        obsidianExcluded: $('#hiddenFolders').value.split('\n').map(name => name.trim()).filter(Boolean)
+      });
+      renderSettings();
+      toast(message);
+    } catch (e) { toast(e.message); }
   };
+  $('#saveVault').onclick = saveObsidian('Vault saved. Choose a folder when saving your notes.');
+  $('#saveHidden').onclick = saveObsidian('Hidden folders saved.');
   if ($('#installLocal')) $('#installLocal').onclick = async () => {
     if (!$('#setupConsent').checked) { toast('Tick the box to confirm the download first.'); return; }
     try { state.setup = await post('/setup', {consent: true}); renderSettings(); } catch (e) { toast(e.message); }

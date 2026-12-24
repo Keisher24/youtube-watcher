@@ -55,7 +55,9 @@ test('vault discovery, automatic save and manual save use only eligible folders 
     await fs.rm(dataDir, {recursive: true, force: true});
   });
   const settings = await app.dispatch('/api/settings', 'PUT', {defaultEngine: 'local'});
-  assert.deepEqual(settings.body.obsidian, {vault, folders: ['Marketing', 'Trading']});
+  assert.deepEqual(settings.body.obsidian, {
+    vault, folders: ['Marketing', 'Trading'], excluded: ['Machine Learning Crash Course', 'Finance', 'Econ']
+  });
   for (const folder of [...excluded, 'Outside', '..']) {
     const res = await app.dispatch('/api/runs', 'POST', {...input, output: {type: 'obsidian', folder}});
     assert.equal(res.status, 400);
