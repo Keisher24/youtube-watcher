@@ -288,6 +288,7 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
     const result=reuse?{code:0,report:job.report}:await processRun(job,{signal,onLog:log=>{const lines=log.split('\n').filter(Boolean);if(lines.length){job.stage=lines.at(-1).replace(/^\[watch\]\s*/,'').slice(0,300);}}});
     if(signal.aborted)return;
     job.timings.evidenceMs=Math.round(performance.now()-started);
+    if(result.stages)job.timings.stages=result.stages;
     job.report=result.report||'';
     const meta=reportMetadata(job.report);if(meta.title){job.title=meta.title;job.channel=meta.channel||job.channel;}
     if(result.code!==0){
