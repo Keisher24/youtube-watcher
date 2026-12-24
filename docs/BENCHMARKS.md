@@ -1,6 +1,32 @@
 # Benchmarks
 
-How long the local part of a run takes, and where the time goes. This is the baseline for later changes.
+How long the local part of a run takes, where the time goes, and what reusing saved work changes.
+
+## Repeating a video: before and after
+
+Since [ADR 2](adr/0002-evidence-manifest.md), a repeat run of the same video reuses the saved transcript and frames as well
+as the download. Before is commit `203f1d3`, after is `307c0c5`.
+
+<!-- scripts/bench.py --compare benchmarks/results/2026-12-24-m5-reuse-before.json benchmarks/results/2026-12-24-m5-reuse-after.json -->
+| Case | Before s | After s | Reused | Frames before / after |
+|---|---|---|---|---|
+| `captioned-motion-20-one-after-the-other` | 11.94 (11.85-12.05) | 14.14 (14.03-14.48) | nothing | 100 / 100 |
+| `captioned-motion-20-warm` | 12.25 (12.14-12.33) | 0.11 (0.11-0.11) | frames, media, transcript | 100 / 100 |
+| `captioned-motion-60-warm` | 38.80 (38.34-39.01) | 0.12 (0.12-0.13) | frames, media, transcript | 100 / 100 |
+| `uncaptioned-motion-5-warm` | 28.52 (28.21-28.64) | 0.11 (0.11-0.13) | frames, media, transcript | 96 / 96 |
+| `uncaptioned-motion-5-warm-focus-1min` | 25.35 (25.34-25.39) | 0.87 (0.79-0.94) | media, transcript | 21 / 21 |
+| `captioned-motion-20` | 15.59 (14.03-16.48) | 15.72 (14.76-15.94) | nothing | 100 / 100 |
+<!-- end -->
+
+- `warm` repeats an identical run. It took 12 to 39 seconds and now takes about 0.1 seconds.
+- `focus-1min` picks a new time range on a video without captions. The transcript is reused and new frames are made, so it
+  went from 25 seconds to under 1.
+- **First runs did not get faster.** The two `captioned-motion-20` rows are first runs. Measured one after the other, the
+  new version looked 2 seconds slower. Alternating old and new showed the old version slowing down equally: this Mac, on
+  battery, was slower after several minutes of heavy work. Differences of a few seconds here are noise.
+- These times leave out downloading, which was already reused, and the AI step, which always runs again.
+
+The rest of this page is the baseline, measured before that change.
 
 ## Main findings
 
@@ -50,7 +76,7 @@ Machine: Apple M5, 10 cores, 24 GB, macOS 26.6, on battery, with other apps open
 <!-- end -->
 
 The real-time factor is run time divided by the length analysed, so 0.01 means one minute takes 0.6 seconds. The `warm`
-case reuses a saved download. It is not faster here because downloading was never part of the measurement.
+case reuses a saved download. It was not faster in this baseline, because downloading was never part of the measurement.
 
 ## Run without captions
 
@@ -90,7 +116,7 @@ the larger part.
 | `overlapped-motion-5` | 25.93 (25.55-26.12) | 112.6 (112.5-114.0) | 3646 (3642-3648) | 3.45 (3.41-3.46) | 0.49 (0.48-0.49) | 25.35 (25.00-25.54) |
 <!-- end -->
 
-The larger opportunity is to avoid repeating this work when the same video is analysed again with the same settings.
+The larger opportunity was to avoid repeating this work for the same video. That is the change measured at the top.
 
 ## Run it yourself
 

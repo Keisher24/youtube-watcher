@@ -53,12 +53,13 @@ test('benchmarks refuse to start a local AI model without the matching flag', ()
 
 test('every benchmark table in the docs is generated from the committed raw results', async () => {
   const docs = (await fs.readFile('docs/BENCHMARKS.md', 'utf8')).replaceAll('\r\n', '\n');
-  const tables = [...docs.matchAll(/<!-- (scripts\/\S+) --render (\S+) -->\n([\s\S]*?)\n<!-- end -->/g)];
-  assert.ok(tables.length >= 3);
-  for (const [, script, results, table] of tables) {
-    const rendered = run([script, '--render', results]);
+  const tables = [...docs.matchAll(/<!-- (scripts\/\S+) (--render|--compare) ([^>]+?) -->\n([\s\S]*?)\n<!-- end -->/g)];
+  assert.ok(tables.length >= 4);
+  for (const [, script, mode, files, table] of tables) {
+    const results = files.split(' ');
+    const rendered = run([script, mode, ...results]);
     assert.equal(rendered.status, 0, rendered.stderr);
-    assert.equal(rendered.stdout.replaceAll('\r\n', '\n').trim(), table.trim(), results);
-    assert.doesNotMatch(await fs.readFile(results, 'utf8'), /\/Users\/|\/home\//);
+    assert.equal(rendered.stdout.replaceAll('\r\n', '\n').trim(), table.trim(), files);
+    for (const file of results) assert.doesNotMatch(await fs.readFile(file, 'utf8'), /\/Users\/|\/home\//);
   }
 });

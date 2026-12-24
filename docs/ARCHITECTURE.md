@@ -48,6 +48,22 @@ stateDiagram-v2
 If the app is killed after the AI answers but before the output is saved, that answer is lost and resuming asks again.
 If it is killed between writing an Obsidian note and recording it, resuming writes a second, numbered note.
 
-Storage is described in [ADR 1](adr/0001-file-storage.md).
+## Reusing earlier work
+
+Before downloading, transcribing or choosing frames, a local run looks for an earlier run of the same YouTube video.
+Each part is reused only if the settings match and the saved files pass their checks.
+
+```mermaid
+flowchart TD
+  start[New local run] --> media{Saved download intact?}
+  media -->|yes| text{Transcript with the same settings?}
+  media -->|no| download[Download] --> text
+  text -->|yes| frames{Frames with the same settings and range?}
+  text -->|no| transcribe[Captions, else WhisperX] --> frames
+  frames -->|yes| save[Save evidence record]
+  frames -->|no| extract[Extract frames] --> save
+```
+
+The rules are in [ADR 2](adr/0002-evidence-manifest.md). Storage is described in [ADR 1](adr/0001-file-storage.md).
 Trust boundaries and protections are in the [threat model](THREAT_MODEL.md).
 Measured times are in [Benchmarks](BENCHMARKS.md).
