@@ -32,7 +32,7 @@ ID = 'dQw4w9WgXcQ'
 URL = 'https://www.youtube.com/watch?v=' + ID
 CUES = 'WEBVTT\n\n00:10.000 --> 00:20.000\nInside\n\n01:10.000 --> 01:20.000\nLater\n'
 SPEECH = [{'start': 10.0, 'end': 20.0, 'text': 'Spoken early'}, {'start': 70.0, 'end': 80.0, 'text': 'Spoken late'}]
-root = Path(tempfile.mkdtemp())
+root = Path(tempfile.mkdtemp()).resolve()  # Reports hold the full path, even where the temporary folder is an alias.
 
 class Video:
     """One pretend online video. calls lists the expensive steps that really ran."""
