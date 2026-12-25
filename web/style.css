@@ -339,6 +339,13 @@ details.more[open] summary::before { transform: rotate(90deg) translateY(2px); }
 .tabs button { min-height: 36px; padding: 6px 18px; border: 0; border-radius: var(--pill); background: none; font-size: 14px; font-weight: 600; color: var(--ink-2); }
 .tabs button:hover { color: var(--ink); }
 .tabs button.active { background: var(--action); color: var(--on-action); }
+.ask { display: grid; gap: 20px; max-width: 780px; margin-inline: auto; }
+#questions { display: grid; gap: 20px; }
+#questions:empty { display: none; }
+.ask textarea { resize: vertical; }
+.question h3 { font-size: 19px; line-height: 1.35; overflow-wrap: anywhere; }
+.question .meta { margin: 4px 0 14px; font-size: 13px; color: var(--muted); }
+.question .answer { padding: 0; border: 0; background: none; font-size: 16px; }
 .frames { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
 .frames figure { margin: 0; }
 .frames img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; border-radius: var(--radius); background: var(--media); }

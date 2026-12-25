@@ -24,7 +24,7 @@ export async function prepareNoteImages(job, dataDir, directory) {
     const match = line.match(/^\s*<!--frame:(\d+)-->\s*$/);
     if (!match) return line;
     const number = Number(match[1]);
-    const frame = frames[number - 1];
+    const frame = frames.find(item => item.number === number);
     if (!frame || selected.has(number) || count >= 2) return '';
     count++;
     selected.set(number, frame);

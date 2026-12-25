@@ -137,7 +137,7 @@ export function linkTimestamps(markdown,url) {
     const marker=line.match(/^\s*(`{3,}|~{3,})/)?.[1];
     if(marker){if(!fence)fence=marker;else if(marker[0]===fence[0]&&marker.length>=fence.length)fence=null;return line;}
     if(fence)return line;
-    return line.replace(/\[((?:\d{1,2}:)?\d{1,2}:[0-5]\d)((?:\s*[-–]\s*(?:\d{1,2}:)?\d{1,2}:[0-5]\d)?)\](?!\()/g,(all,start,range)=>{
+    return line.replace(/\[((?:\d{1,2}:)?\d{1,3}:[0-5]\d)((?:\s*[-–]\s*(?:\d{1,2}:)?\d{1,3}:[0-5]\d)?)\](?!\()/g,(all,start,range)=>{
       const seconds=start.split(':').reduce((n,p)=>n*60+Number(p),0);
       return `[${start}${range}](${url}&t=${seconds}s)`;
     });

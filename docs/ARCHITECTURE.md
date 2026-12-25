@@ -11,6 +11,7 @@ flowchart LR
   api --> store["Storage (storage.mjs)"]
   api --> runner["Video engine (runner.py, vendor/watch)"]
   api --> ai["AI step (synthesize.mjs)"]
+  api --> ask["Question evidence (ask.mjs)"] --> ai
   runner --> tools[yt-dlp, FFmpeg, WhisperX]
   runner -->|Gemini mode only| gemini[Gemini]
   ai --> cli[Codex or Claude Code CLI]
@@ -19,7 +20,7 @@ flowchart LR
 
 ## How a run moves
 
-One run is processed at a time. `status` is what people see. `phase` is the next unfinished step, saved with the run.
+One video is processed at a time. Questions about saved videos have their own queue. `status` is what people see. `phase` is the next unfinished step, saved with the run.
 
 ```mermaid
 stateDiagram-v2
@@ -64,6 +65,7 @@ flowchart TD
   frames -->|no| extract[Extract frames] --> save
 ```
 
-The rules are in [ADR 2](adr/0002-evidence-manifest.md). Storage is described in [ADR 1](adr/0001-file-storage.md).
+The rules are in [ADR 2](adr/0002-evidence-manifest.md). How questions choose their evidence is in
+[ADR 3](adr/0003-ask-about-this-video.md), and what has been measured is in [AI evaluation](AI_EVALUATION.md). Storage is described in [ADR 1](adr/0001-file-storage.md).
 Trust boundaries and protections are in the [threat model](THREAT_MODEL.md).
 Measured times are in [Benchmarks](BENCHMARKS.md).

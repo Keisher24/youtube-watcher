@@ -83,7 +83,7 @@ const DETAIL = [['balanced', 'Up to 100 frames'], ['efficient', 'Up to 50 frames
 let state = {
   page: 'create', modes: [], runs: [], status: {}, providers: [], setup: {status: 'idle'},
   obsidian: {vault: '', folders: []}, defaultEngine: 'local', defaultAnalysis: 'claude',
-  selectedModes: new Set(['summary']), draft: blankDraft(), shortFormUrl: '', run: null, tab: 'notes', busy: false, filter: '', source: 'all'
+  selectedModes: new Set(['summary']), draft: blankDraft(), shortFormUrl: '', run: null, tab: 'notes', busy: false, filter: '', source: 'all', askDrafts: {}
 };
 let toastTimer, polling = false;
 
@@ -559,6 +559,8 @@ async function openRun(id) {
 }
 // The server decides which images belong to a run. Text from the video is never searched for file paths.
 const frameList = r => r.frames || [];
+const canAsk = r => !PENDING.includes(r.status) && r.engine === 'local' && Boolean(r.report) && Boolean(r.evidenceReady || r.status === 'completed');
+const askPending = r => (r.questions || []).some(q => PENDING.includes(q.status));
 function canRerun(r) { return !PENDING.includes(r.status) && r.engine === 'local' && r.report && (r.evidenceReady || r.status === 'completed' || r.stage === 'Processing stopped.'); }
 const canResume = r => ['interrupted', 'failed', 'cancelled'].includes(r.status);
 const storageNotices = () => [state.storage?.error, ...(state.storage?.notices || [])].filter(Boolean).map(text => `<div class="notice warn stack" role="status">${esc(text)}</div>`).join('');
@@ -572,7 +574,9 @@ function renderResult() {
   const folders = state.obsidian.folders || [];
   const canSave = r.status === 'completed' && Boolean(r.content) && hasAI(r) && folders.length;
   const frames = frameList(r).length;
-  if (!frames && state.tab === 'frames') state.tab = 'notes';
+  const asked = (r.questions || []).length;
+  const tabList = [['notes', 'Notes'], canAsk(r) && ['ask', asked ? `Ask (${asked})` : 'Ask'], frames && ['frames', `Frames (${frames})`]].filter(Boolean);
+  if (!tabList.some(([id]) => id === state.tab)) state.tab = 'notes';
   $('#page').innerHTML = `
   <button class="back" id="back">← Library</button>
   <header class="result-head">
@@ -606,7 +610,7 @@ function renderResult() {
       <div class="toolbar"><button class="button small" data-install="claude">Add to Claude Code</button><button class="button small" data-install="codex">Add to Codex</button><button class="button small" id="copySkill">Copy SKILL.md</button></div>
     </div>` : ''}
   </div>
-  ${frames ? `<div class="tabs" role="tablist" aria-label="Video output"><button role="tab" aria-selected="${state.tab === 'notes'}" data-tab="notes" class="${state.tab === 'notes' ? 'active' : ''}">Notes</button><button role="tab" aria-selected="${state.tab === 'frames'}" data-tab="frames" class="${state.tab === 'frames' ? 'active' : ''}">Frames (${frames})</button></div>` : ''}
+  ${tabList.length > 1 ? `<div class="tabs" role="tablist" aria-label="Video output">${tabList.map(([id, label]) => `<button role="tab" aria-selected="${state.tab === id}" data-tab="${id}" class="${state.tab === id ? 'active' : ''}">${label}</button>`).join('')}</div>` : ''}
   <div id="resultBody"></div>`;
 
   hideBrokenThumbs($('#page'));
@@ -636,7 +640,8 @@ function renderResult() {
     try { state.run = await post(`/runs/${r.id}/resume`); renderResult(); await refreshRuns(); } catch (error) { toast(error.message); e.target.disabled = false; }
   };
   if ($('#deleteRun')) $('#deleteRun').onclick = async () => {
-    if (!confirm('Delete this video and its saved transcript and frames?')) return;
+    const count = (r.questions || []).length;
+    if (!confirm(`Delete this video and its saved transcript and frames${count ? `, including ${count === 1 ? 'your question' : `your ${count} questions`} about it` : ''}?`)) return;
     try { await api(`/runs/${r.id}`, {method: 'DELETE'}); await refreshRuns(); navigate('library'); toast('Deleted.'); } catch (e) { toast(e.message); }
   };
   $$('[data-install]').forEach(el => el.onclick = () => installSkill(el));
@@ -738,10 +743,91 @@ function renderResultBody() {
     body.innerHTML = `<div class="frames">${frameList(r).map((f, i) => `<figure><img src="/api/runs/${r.id}/frame?index=${i}&token=${esc(token)}" alt="Frame at ${esc(f.time)}" loading="lazy"><figcaption>${esc(f.time)}</figcaption></figure>`).join('')}</div>`;
     return;
   }
+  if (state.tab === 'ask') { renderAsk(body); return; }
   const text = r.content || r.report;
-  body.innerHTML = text ? `<div class="reading"><article class="markdown">${markdown(text, r.url, r)}</article></div>`
+  body.innerHTML = text ? `${citationNote(r.citations)}<div class="reading"><article class="markdown">${markdown(text, r.url, r)}</article></div>`
     : `<p class="hint">${PENDING.includes(r.status) ? 'Your notes will appear here when processing finishes.' : 'No notes are available for this video.'}</p>`;
   contents(body);
+}
+// Times are compared with the saved transcript and frames. This finds invented times, not wrong claims.
+function citationNote(c) {
+  if (!c?.unmatched?.length) return '';
+  const n = c.unmatched.length;
+  return `<div class="notice warn stack">${n === 1 ? 'One time' : `${n} times`} cited here ${n === 1 ? 'has' : 'have'} no saved transcript or frame nearby, so check ${n === 1 ? 'it' : 'them'} in the video: ${esc(c.unmatched.join(', '))}.</div>`;
+}
+
+/* ---------- Ask about this video ---------- */
+function questionCard(q, r) {
+  const pending = PENDING.includes(q.status), part = q.selection && !q.selection.whole && q.selection.partsTotal;
+  const run = {...r, frames: frameList(r).map(({time}, i) => ({time, sent: Boolean(q.framesSent?.includes(i + 1))}))};
+  return `<article class="card question" data-question="${esc(q.id)}">
+    <h3>${esc(q.question)}</h3>
+    <div class="meta">${[engineOf({engine: 'local', ...q}), dateOf(q.createdAt)].filter(Boolean).map(esc).join(' · ')}</div>
+    ${pending ? `<p class="hint" role="status">${esc(q.stage)}</p>` : ''}
+    ${q.error ? `<div class="error-box">${esc(q.error)}</div>` : ''}
+    ${!pending && !q.content && !q.error ? '<p class="hint">Stopped before it was answered.</p>' : ''}
+    ${q.content ? `${citationNote(q.citations)}<div class="markdown answer">${markdown(q.content, r.url, run)}</div>` : ''}
+    ${q.content && part ? `<p class="hint">Long transcript: this answer used ${q.selection.parts} of ${q.selection.partsTotal} parts, chosen to match your question.</p>` : ''}
+    <div class="toolbar">${pending ? '<button class="button small danger" data-ask="cancel">Cancel</button>'
+      : `${q.content ? '<button class="button small" data-ask="copy">Copy</button>' : '<button class="button small" data-ask="resume">Try again</button>'}<button class="button small danger" data-ask="delete">Delete</button>`}</div>
+  </article>`;
+}
+function renderQuestions() {
+  const r = state.run, list = $('#questions');
+  if (!list) return;
+  list.innerHTML = r.questions.map(q => questionCard(q, r)).join('');
+  const act = {
+    copy: async q => { await copyText(q.content); toast('Copied.'); },
+    cancel: q => post(`/runs/${q.id}/cancel`),
+    resume: q => post(`/runs/${q.id}/resume`),
+    delete: async q => { if (confirm('Delete this question and its answer?')) await api(`/runs/${q.id}`, {method: 'DELETE'}); }
+  };
+  $$('[data-ask]', list).forEach(el => el.onclick = async () => {
+    const q = r.questions.find(item => item.id === el.closest('[data-question]').dataset.question);
+    el.disabled = true;
+    try { await act[el.dataset.ask](q); if (el.dataset.ask !== 'copy') await refreshQuestions(); }
+    catch (e) { toast(e.message); }
+    el.disabled = false;
+  });
+  const tab = $('[data-tab="ask"]');
+  if (tab) tab.textContent = r.questions.length ? `Ask (${r.questions.length})` : 'Ask';
+}
+async function refreshQuestions() {
+  const id = state.run.id, run = await api(`/runs/${id}`);
+  if (state.page !== 'result' || state.run?.id !== id) return;
+  const changed = JSON.stringify(state.run.questions) !== JSON.stringify(run.questions);
+  state.run = run;
+  if (changed) renderQuestions(); // Leaves the question being typed alone.
+}
+function renderAsk(body) {
+  const r = state.run, chosen = preferredProvider();
+  body.innerHTML = `<div class="ask">
+    <div id="questions"></div>
+    <form class="card" id="askForm">
+      <label class="label" for="askText">Ask about this video</label>
+      <textarea id="askText" rows="3" maxlength="2000" required placeholder="What did they say about…?">${esc(state.askDrafts[r.id] || '')}</textarea>
+      <p class="hint">Answers come from the saved transcript and frames, so nothing is downloaded again. The AI you choose receives your question, matching parts of the transcript, some frames, and recent questions and notes when useful.</p>
+      <div class="toolbar"><select id="askProvider" aria-label="Provider">${PROVIDERS.map(id => `<option value="${id}" ${id === chosen ? 'selected' : ''} ${providerReady(id) ? '' : 'disabled'}>${LABEL[id]}</option>`).join('')}</select><span class="model-picker" id="askModel"></span><span class="spacer"></span><button class="button primary" type="submit">Ask</button></div>
+    </form></div>`;
+  renderQuestions();
+  const form = $('#askForm'), text = $('#askText'), selector = $('#askProvider'), button = $('[type=submit]', form);
+  selector.onchange = () => modelPicker($('#askModel'), selector.value);
+  selector.onchange();
+  text.oninput = () => { state.askDrafts[r.id] = text.value; };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (button.disabled || !text.value.trim()) return;
+    button.disabled = true;
+    try {
+      const run = await post(`/runs/${r.id}/ask`, {question: text.value, analysis: selector.value, ...preferences[selector.value]});
+      state.askDrafts[r.id] = '';
+      if (state.run?.id === r.id) {
+        state.run = run;
+        if (text.isConnected) { text.value = ''; renderQuestions(); $('#questions').lastElementChild?.scrollIntoView({block: 'nearest'}); }
+      }
+    } catch (error) { toast(error.message); }
+    button.disabled = false;
+  };
 }
 // Long notes get a clickable outline built from their section headings.
 function contents(body) {
@@ -768,12 +854,13 @@ function contents(body) {
 }
 
 /* ---------- Markdown ---------- */
-const TIMESTAMP = /^(?:\d{1,2}:)?\d{1,2}:[0-5]\d(?:\s*[-–]\s*(?:\d{1,2}:)?\d{1,2}:[0-5]\d)?$/;
+// Transcripts count minutes past an hour, so [125:10] is a valid time too.
+const TIMESTAMP = /^(?:\d{1,2}:)?\d{1,3}:[0-5]\d(?:\s*[-–]\s*(?:\d{1,2}:)?\d{1,3}:[0-5]\d)?$/;
 function inline(source, url) {
   const codes = [];
   let t = String(source).replace(/`([^`]+)`/g, (_, code) => { codes.push(code); return `\u0000${codes.length - 1}\u0000`; });
   t = esc(t);
-  t = t.replace(/\[((?:\d{1,2}:)?\d{1,2}:[0-5]\d(?:\s*[-–]\s*(?:\d{1,2}:)?\d{1,2}:[0-5]\d)?)\](?!\()/g, (all, stamp) => {
+  t = t.replace(/\[((?:\d{1,2}:)?\d{1,3}:[0-5]\d(?:\s*[-–]\s*(?:\d{1,2}:)?\d{1,3}:[0-5]\d)?)\](?!\()/g, (all, stamp) => {
     if (!url?.startsWith('https://www.youtube.com/watch?v=')) return all;
     const seconds = stamp.split(/\s*[-–]\s*/)[0].split(':').reduce((n, p) => n * 60 + Number(p), 0);
     return `<a class="ts" href="${esc(url)}&amp;t=${seconds}s" target="_blank" rel="noopener noreferrer">${stamp}</a>`;
@@ -799,7 +886,7 @@ function markdown(source, url, run) {
       flushAll();
       const index = Number(image[1]) - 1;
       const frame = frames[index];
-      if (frame) html += `<img class="note-frame" loading="lazy" src="/api/runs/${run.id}/frame?index=${index}&token=${esc(token)}" alt="Video frame at ${esc(frame.time)}">`;
+      if (frame && frame.sent !== false) html += `<img class="note-frame" loading="lazy" src="/api/runs/${run.id}/frame?index=${index}&token=${esc(token)}" alt="Video frame at ${esc(frame.time)}">`;
       i++;
       continue;
     }
@@ -970,7 +1057,8 @@ async function poll() {
         state.run = run;
         if (changed) renderResult(); else if ($('#progressStage')) $('#progressStage').textContent = run.stage;
       }
-    } else if (state.page === 'library' && before !== signature()) libraryResults();
+    } else if (state.page === 'result' && r && askPending(r)) await refreshQuestions();
+    else if (state.page === 'library' && before !== signature()) libraryResults();
   } catch {} finally { polling = false; }
 }
 
@@ -988,7 +1076,7 @@ document.addEventListener('keydown', e => {
     return;
   }
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-    const form = $('#createForm') || $('#shortForm');
+    const form = $('#createForm') || $('#shortForm') || $('#askForm');
     if (form) { e.preventDefault(); form.requestSubmit(); }
   }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') { e.preventDefault(); navigate('create'); $('#videoUrl')?.focus(); }
