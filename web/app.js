@@ -57,7 +57,7 @@ for (const provider of PROVIDERS) {
 
 function modelPicker(container, provider) {
   container.replaceChildren();
-  container.hidden = !PROVIDERS.includes(provider);
+  container.hidden = !PROVIDERS.includes(provider) || Boolean(state.demo);
   if (container.hidden) return;
   const choice = preferences[provider];
   const fields = {model: MODELS[provider], effort: {medium: 'Medium', high: 'High'}};
@@ -118,7 +118,10 @@ async function post(url, body = {}) {
 }
 async function copyText(text) { if (native) await native.postMessage({action: 'copy', text}); else await navigator.clipboard.writeText(text); }
 async function pasteText() { return native ? await native.postMessage({action: 'paste'}) : await navigator.clipboard.readText(); }
-function openExternal(url) { window.open(url, '_blank', 'noopener,noreferrer'); }
+function openExternal(url) {
+  if (state.demo && url.startsWith(state.demo.url)) { toast('The sample video is not on YouTube.'); return; }
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
 
 /* ---------- Helpers ---------- */
 const provider = id => state.providers.find(p => p.id === id);
@@ -126,7 +129,7 @@ const providerReady = id => id === 'none' || Boolean(provider(id)?.available);
 const preferredProvider = () => providerReady(state.defaultAnalysis) ? state.defaultAnalysis : PROVIDERS.find(providerReady) || state.defaultAnalysis || 'claude';
 const modeName = id => id === 'short-form' ? 'Short-form lesson' : state.modes.find(m => m.id === id)?.name || id;
 const modeNames = ids => ids.map(modeName).join(', ');
-const thumb = r => r.kind === 'short-form' ? '/icon.svg' : `https://i.ytimg.com/vi/${encodeURIComponent(r.videoId)}/mqdefault.jpg`;
+const thumb = r => r.kind === 'short-form' ? '/icon.svg' : state.demo ? `/api/runs/${r.id}/frame?index=0&token=${esc(token)}` : `https://i.ytimg.com/vi/${encodeURIComponent(r.videoId)}/mqdefault.jpg`;
 const hasAI = r => r.engine === 'gemini' || PROVIDERS.includes(r.analysis);
 function titleOf(r) { return r.title || (PENDING.includes(r.status) ? 'Getting video title…' : `${r.kind === 'short-form' ? 'Short-form video' : 'YouTube video'} ${r.videoId}`); }
 function dateOf(value) {
@@ -211,6 +214,11 @@ function statusPill(r) {
   if (r.status === 'interrupted') return '<span class="pill">Interrupted</span>';
   if (r.note) return '<span class="pill">In Obsidian</span>';
   return '';
+}
+// `npm run demo`. Every answer comes from a stand-in, so the page says so and hides the model choice.
+function startDemo() {
+  $('#demoNote').hidden = false;
+  for (const id of PROVIDERS) { LABEL[id] += ' (stand-in)'; preferences[id] = {model: '', effort: ''}; }
 }
 function hideBrokenThumbs(root = document) { $$('img.thumb', root).forEach(img => { img.onerror = () => { img.style.visibility = 'hidden'; }; }); }
 function connectionDot(id) {
@@ -797,7 +805,7 @@ const stampSeconds = text => text.trim().split(/\s*[-–]\s*/).map(time => time.
 // Clicking a time shows the saved words and picture behind it. ⌘-click, or a run without saved evidence, opens the video.
 $('#page').addEventListener('click', e => {
   const link = e.target.closest('a.ts'), r = state.run;
-  if (!link || !r || r.engine !== 'local' || !r.report || e.metaKey || e.ctrlKey || e.shiftKey || !TIMESTAMP.test(link.textContent.trim())) return;
+  if (!link || !r || r.engine !== 'local' || !r.report || (!state.demo && (e.metaKey || e.ctrlKey || e.shiftKey)) || !TIMESTAMP.test(link.textContent.trim())) return;
   e.preventDefault();
   showSource(r, link);
 });
@@ -1277,6 +1285,7 @@ async function init() {
   $('#page').innerHTML = '<div class="loading">Opening…</div>';
   try {
     Object.assign(state, await api('/bootstrap'));
+    if (state.demo) startDemo();
     state.draft = blankDraft({engine: state.defaultEngine, analysis: preferredProvider()});
     try {
       const saved = JSON.parse(localStorage.getItem('watcher-draft-v2'));
@@ -1289,6 +1298,7 @@ async function init() {
         if (modes.length) state.selectedModes = new Set(modes);
       }
     } catch {}
+    if (state.demo) state.draft.url ||= state.demo.url;
     if (!state.status.local?.ready) navigate('settings'); else render();
     schedulePoll(2000);
     document.addEventListener('visibilitychange', poll);

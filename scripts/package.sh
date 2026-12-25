@@ -15,7 +15,7 @@ from pathlib import Path
 import zipfile
 root=Path.cwd()
 with zipfile.ZipFile(root/'dist/YTWatcher-source.zip','w',zipfile.ZIP_DEFLATED) as archive:
-    for name in ['README.md','INSTALL.md','RELEASING.md','RELEASE_NOTES.md','updates','CONTRIBUTING.md','package.json','.gitignore','.github','src','web','native','scripts','tests','vendor']:
+    for name in ['README.md','INSTALL.md','RELEASING.md','RELEASE_NOTES.md','updates','CONTRIBUTING.md','SECURITY.md','package.json','.gitignore','.github','benchmarks','demo','docs','src','web','native','scripts','tests','vendor']:
         p=root/name
         paths=[p] if p.is_file() else sorted(p.rglob('*'))
         for item in paths:

@@ -1,129 +1,109 @@
 # YT Watcher
 
-A native Mac workspace that turns YouTube videos into summaries, beginner lessons, podcast notes, trading frameworks, and practical playbooks. Mix output styles, combine four editable prompts, and keep your results in a personal library.
+A Mac app that turns YouTube videos into notes you can check. It collects the transcript and frames on your Mac, asks
+your own Codex or Claude Code to write the notes, and lets you click a cited time to see the words and picture behind it.
 
-**Using this on your own Mac? Start with [INSTALL.md](INSTALL.md).** Each person installs local video tools and signs in to their own provider. You do not need the repository owner's watch skill, API keys, or account.
+![Notes from a video, with cited times and a frame beside the step it explains](docs/images/notes.png)
 
-## Install and open
+*Pictures in this file come from the [demo](#try-it-without-an-account): a sample video made for this project, and answers
+written in advance.*
 
-1. Download `YTWatcher-macOS.zip` from [Releases](https://github.com/Keisher24/yt-watcher/releases/latest) after the owner configures release signing and publishes the first updater-enabled build. Until then, use the Apple Silicon artifact from a successful [GitHub Actions run](https://github.com/Keisher24/yt-watcher/actions).
-2. Unzip it and run the included `Setup-YT-Watcher.command`. It asks before downloading dependencies and the WhisperX model. Install Homebrew first if needed.
-3. Install and sign in to the official Codex CLI, Claude Code CLI, or both. Refresh checks in Settings.
-4. Open `YT Watcher.app`, check **Settings → Local video processing**, and select your provider.
-5. Paste a video link, choose outputs and prompts, and click **Create workspace**. The answer appears inside YT Watcher.
+## What it does
 
-The full guide covers setup requirements, provider login, Intel vs Apple Silicon, source builds, downloads, and troubleshooting: **[Installation guide](INSTALL.md)**.
+- **Six kinds of notes**, alone or combined: summary, lesson, playbook, agent skill, podcast notes, trading rules.
+- **Ask about a video.** Follow-up questions are answered from the saved transcript and frames.
+- **Check any cited time.** Click a time to see what was said and shown there. Times with no evidence nearby are listed.
+- **Nothing is done twice.** Repeat runs reuse the download, transcript and frames when the settings still match.
+- **Stopped runs continue** from the last finished step. Reopening the app never starts AI work by itself.
+- Reels and TikTok lessons, Obsidian notes with pictures, Markdown export, and signed in-app updates.
 
-## Your provider, your account
+| Check a cited time | Ask about the video |
+|---|---|
+| ![The saved words and frame at 01:28](docs/images/check-a-time.png) | ![An answer with cited times and a frame](docs/images/ask.png) |
 
-| Analysis choice | Connection | Result |
-| --- | --- | --- |
-| Codex | Official CLI with your own ChatGPT sign-in | Answer inside YT Watcher |
-| Claude Code | Your installed, unmodified official Claude Code CLI and its official authentication | Answer inside YT Watcher |
-| Evidence only | No model connection | Transcript/report and applied prompts for use with another LLM |
+## Try it without an account
 
-Choose a provider for each video and optionally enter a model name available to that provider/account. Leave the model blank for its default. Provider installation detection does not prove authentication, account eligibility, model access, or available usage.
+You need [Node.js](https://nodejs.org) 22 or newer. Nothing else is installed or downloaded.
 
-YT Watcher does not implement its own Claude Pro or ChatGPT login and does not collect subscription tokens. The official CLI handles authentication and provider billing. This app does not intermediate paid usage on friends' behalf.
+```sh
+git clone https://github.com/Keisher24/youtube-watcher.git
+cd youtube-watcher
+npm run demo
+```
 
-Choose Codex or Claude Code before generating. From a saved result, regenerate with either provider using the same transcript and frames. Both sign-ins stay connected, and each answer remains in your library.
+The demo is the real app with a two-minute sample video and a stand-in program in place of the AI. **It uses no AI, account
+or network.** Every answer says so. What it does and does not show is in [Testing](docs/TESTING.md#the-demo).
 
-## Local video processing
+## Install the Mac app
 
-Native captions are tried first. When captions are missing, **WhisperX runs locally**. Local runs explicitly select the WhisperX backend and never automatically switch to cloud transcription or Gemini. The bundled installer provisions a separate managed Python 3.12 environment and warms the local model caches.
+Needs an Apple Silicon Mac with macOS 13 or newer, and your own Codex or Claude Code sign-in.
 
-On first launch, the setup screen checks FFmpeg, FFprobe, yt-dlp, and WhisperX readiness. Missing local prerequisites block local runs until setup succeeds. Installation starts only after the person confirms the package/model download. Progress, failures, and cancellation are visible in Settings.
+1. Download `YTWatcher-macOS.zip` from the [latest release](https://github.com/Keisher24/youtube-watcher/releases/latest).
+2. Unzip it and run `Setup-YT-Watcher.command`. It asks before downloading about 1.5 GB of video tools.
+3. Install and sign in to [Codex](https://developers.openai.com/codex/cli/) or [Claude Code](https://code.claude.com/docs/en/overview).
+4. Open the app, paste a link, choose your notes, and press **Analyze video**.
 
-Allow about 1.5 GB of initial downloads, at least 3 GB free disk, and 8 GB RAM. Long videos require more resources. Node.js 22+, Python 3.10+, FFmpeg/FFprobe, yt-dlp, uv, and Deno are covered by the Mac setup helper.
+The app is not notarized by Apple, so macOS may block the first opening. The [installation guide](INSTALL.md) covers this,
+building from source, and problems.
 
-**Transcription stays local.** The selected provider receives the transcript and sampled frames and uses your own account.
+| Platform | State |
+|---|---|
+| Apple Silicon Mac | Supported. A first installation on a completely new Mac has not been tested |
+| Windows | Experimental, in a browser. Automated tests run on Windows, but nobody has tried a full installation |
+| Intel Mac | Not supported, because a required part (PyTorch 2.8) is not published for it |
 
-## Features
+## What leaves your Mac
 
-- Summary, Teach me, Podcast notes, Trading analysis, and Build a playbook, individually or combined.
-- Four editable reusable prompts, any combination, plus custom instructions.
-- Optional model selection and focus start/end times.
-- Repeat runs of the same YouTube video reuse the saved download, transcript and frames when the settings still match.
-- Ask About This Video: follow-up questions answered from the saved transcript and frames, with cited times. Each question uses your chosen AI once.
-- Persistent run queue, cancellation, personal history, search, and saved prompt snapshots.
-- Generated output, source frames, raw evidence, copy, Markdown export, and setup reuse.
-- Native Mac window, clipboard, menus, and Save dialog; no localhost server is needed by the Mac app.
+| Choice | What is sent, and to whom |
+|---|---|
+| Codex or Claude | The transcript, sampled frames and your goal go to that provider, through its official program and your own account |
+| No AI | Nothing about the video goes to an AI provider |
+| Gemini (optional, your own key) | The video link and your goal go to Google |
 
-Podcast notes are written notes, not generated audio. Trading output is an analysis of source claims, not live market data or personalized advice.
+The app also contacts the video's site for the video, its title and its picture, and GitHub for updates. Videos without
+captions are transcribed on your Mac with WhisperX. The app never switches to a cloud service by itself, never reads your
+Codex or Claude sign-in, and has no tracking. See the [threat model](docs/THREAT_MODEL.md).
 
-## Platform support
+## How it works
 
-| Platform | Current experience |
-| --- | --- |
-| Apple Silicon Mac | Native app built and UI-checked on the development Mac. Clean-machine installation still requires validation. |
-| Intel Mac | Unsupported in this release. WhisperX 3.8.6 requires PyTorch 2.8, which has no Intel macOS wheel. Setup/build reject Intel before installation. |
-| Windows | Experimental browser mode and setup helper. No native Windows executable is included. |
+```mermaid
+flowchart LR
+  window["Mac window (Swift, WebKit)"] <-->|JSON lines| api["Queue and API (Node.js)"]
+  api --> engine["Video engine (Python): yt-dlp, FFmpeg, WhisperX"]
+  api --> cli["Your Codex or Claude Code"]
+  api --> disk[("One folder per run")]
+```
 
-See [INSTALL.md](INSTALL.md) for exact support limits. The native Mac builds are ad hoc signed, not Apple-notarized public releases.
+The app has no npm dependencies. The page is plain JavaScript, and the video engine uses Python's standard library.
+
+- [Architecture](docs/ARCHITECTURE.md): how a run moves, and what is kept on disk
+- Design decisions: [storage](docs/adr/0001-file-storage.md), [evidence and reuse](docs/adr/0002-evidence-manifest.md),
+  [questions](docs/adr/0003-ask-about-this-video.md)
+- [Implementation status](docs/IMPLEMENTATION_STATUS.md): what is done, and what is not
+
+## Measured results
+
+| What | Before | After |
+|---|---|---|
+| Preparing the same video again, for 5 to 60 minute videos | 12 to 39 s | about 0.1 s |
+| New time range on a 5 minute video without captions | 25 s | 0.9 s |
+| Transcript text sent to the AI, 10 saved runs with automatic captions | 6.3M characters | 2.3M characters |
+
+The times are medians of three runs on an Apple M5 with generated videos. They leave out downloading and the AI, and
+**first runs did not get faster**. Methods and raw results are in [Benchmarks](docs/BENCHMARKS.md) and
+[AI evaluation](docs/AI_EVALUATION.md). Whether the notes are correct has not been measured.
 
 ## Development
 
-Application code has no npm runtime dependencies. The Node/Python application uses their standard libraries; video tools, WhisperX, the provider CLI, and the Mac compiler are separate prerequisites.
-
 ```sh
-npm run doctor         # Check local video dependencies without downloads
-npm run setup:local    # Explicitly install local tools/WhisperX
-npm test
-npm run build:mac
-npm run package:mac
+npm test             # every test, about 10 seconds, no network or AI
+npm run demo         # the app with sample data
+npm start            # the app in a browser, with your own tools and accounts
+npm run build:mac    # build/YT Watcher.app (needs Apple's Command Line Tools)
 ```
 
-Mac source builds require Apple's Command Line Tools. The packaged Mac ZIP contains the app, a first-time setup helper, and installation instructions.
+Tests run on macOS, Windows and Linux for every pull request. [Testing](docs/TESTING.md) also lists the checks a person has to
+do. To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md). Security reports go through [SECURITY.md](SECURITY.md).
 
-Optional browser mode:
-
-```sh
-npm start
-```
-
-Open the printed loopback URL, which contains a per-launch access token. Keep the token private. The native app uses a private stdin/stdout bridge instead of an HTTP listener.
-
-## Data and configuration
-
-The native Mac app stores runs and prompts under `~/Library/Application Support/YT Watcher/`. Browser mode defaults to `.data/` in the project. Each computer owns its own history. Runtime data, credentials, logs, generated media, and builds are ignored by Git.
-
-The bundled video installer uses the existing watch config location `~/.config/watch/.env` and its managed cache. Installation explicitly selects the local/WhisperX configuration while preserving existing keys. Normal runs force the local WhisperX fallback without editing provider credentials. The app never copies the owner's configuration to another computer.
-
-Executable overrides: `YT_WATCHER_NODE` (native Mac host), `YT_WATCHER_PYTHON`, `YT_WATCHER_CODEX`, and `YT_WATCHER_CLAUDE`. Use absolute executable paths. `YT_WATCHER_DATA` selects another data directory. Provider discovery checks normal PATH, Homebrew paths, and each user's `.local/bin`.
-
-## Architecture and checks
-
-- `native/Watcher.swift`: native Mac host, menus, setup entry, clipboard, and private bridge.
-- `web/`: responsive UI and explicit first-time setup.
-- `src/server.mjs`: shared API, setup lifecycle, queue, persistence, validation, and exports.
-- `src/runner.py`, `src/local_setup.py`: structured local video adapter and opt-in WhisperX setup.
-- `src/synthesize.mjs`: provider registry, Codex/Claude Code adapters, vision inputs, model selection, and evidence grounding.
-- `src/runtime.mjs`: executable discovery, bounded subprocess execution, cancellation, and credential redaction.
-- `vendor/watch/`: bundled video-processing snapshot, v0.3.2, with license notice.
-- `tests/`: source validation, persistence, queue, explicit installation consent, readiness gating, setup cancellation/retry, provider arguments, frame attachments, and error handling.
-
-Automated tests cover provider restrictions, error handling, regeneration, and shared evidence cleanup. See the PR checks for build and signing results.
-
-Provider adapters are tested with controlled subprocess substitutes, not fabricated live model results. A complete fresh-computer install, actual Claude generation, live YouTube-to-provider generation and Windows operation still need end-to-end validation. Failed analysis preserves the extraction report and frames.
-
-GitHub Actions runs tests on Linux, Windows, and Apple Silicon macOS. It resolves the Apple Silicon WhisperX dependency stack and packages only the Apple Silicon Mac app. These checks do not install a full WhisperX model or sign in to any provider, and should not be presented as proving a clean installation or live generation. Check the Actions page for the current hosted results.
-
-## Contributions
-
-Fork the repository and propose changes through a pull request. @Keisher24 owns all code and configuration and controls acceptance into `main`. See [CONTRIBUTING.md](CONTRIBUTING.md). Never include account credentials, watch settings, transcripts, downloaded personal media, or runtime data in a contribution.
-
-## Review fixes and verification
-
-This release targets Apple Silicon only. CI resolves the real WhisperX dependency stack before building the native artifact; it does not download model weights or validate a fresh installation.
-
-Cancellation and timeouts use a graceful stop, then force termination of the process group. Runs remain stopping until the child closes, before the next queued run starts or its analysis directory is removed. Real subprocess regression tests cover children that ignore termination and, on Unix, a stubborn descendant.
-
-Codex and Claude are launched with restricted tool settings and a minimal environment. See INSTALL.md for security controls and sign-in requirements.
-
-Before distributing a release, manually validate installation from the downloaded ZIP on a fresh Apple Silicon Mac, captionless-video transcription, authenticated Claude text/image input, expired login, cancellation, and Gatekeeper handling. Local tests and CI builds are not evidence that these manual checks passed. Builds remain ad hoc signed and unnotarized.
-
-## In-app updates
-
-Updater-enabled builds check daily for signed releases. Choose **YT Watcher → Check for Updates…**, review the release notes, then choose Install. The app downloads the replacement itself; user history, prompts, local dependencies, and provider sign-in stay separate. Automatic installation is disabled, and background checks can be toggled in the app menu.
-
-Install this updater-enabled version manually once. Earlier builds cannot acquire an updater just because source code was merged. For the owner, merging reviewed code into `main` starts the signed release workflow after the one-time signing-secret setup. See [RELEASING.md](RELEASING.md). No unsigned release is published when the signing secret is absent.
+The app keeps its data in `~/Library/Application Support/YT Watcher/`, or in `.data/` when it runs in a browser. The video
+engine in `vendor/watch/` started as version 0.3.2 of the MIT-licensed *watch* skill and has been extended here.

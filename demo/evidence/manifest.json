@@ -1,0 +1,221 @@
+{
+ "schemaVersion": 1,
+ "pipelineVersion": 1,
+ "source": {
+  "videoId": "YTWatchDemo",
+  "url": "https://www.youtube.com/watch?v=YTWatchDemo",
+  "title": "The 3-2-1 backup rule",
+  "uploader": "YT Watcher sample video",
+  "durationSeconds": 120.0,
+  "liveStatus": "not_live"
+ },
+ "media": null,
+ "range": {
+  "focused": false,
+  "startSeconds": 0.0,
+  "endSeconds": 120.0
+ },
+ "detail": "balanced",
+ "frames": {
+  "settings": {
+   "detail": "balanced",
+   "maxWidth": 512,
+   "maxFrames": 100,
+   "startSeconds": null,
+   "endSeconds": 120.0,
+   "fps": 0.5,
+   "target": 60,
+   "dedup": true
+  },
+  "facts": {
+   "engine": "uniform",
+   "candidate_count": 60,
+   "deduped_count": 53,
+   "selected_count": 7,
+   "fallback": true
+  },
+  "items": [
+   {
+    "path": "frames/frame_0001.jpg",
+    "seconds": 0.0,
+    "time": "00:00",
+    "reason": "uniform",
+    "bytes": 12412,
+    "sha256": "d16691adce4089642eebab241896c6fa16a8f032deeb43f9064b7775f3fc9185"
+   },
+   {
+    "path": "frames/frame_0008.jpg",
+    "seconds": 14.0,
+    "time": "00:14",
+    "reason": "uniform",
+    "bytes": 7965,
+    "sha256": "3e96fec4af195fcf76d9c359bdf097c57339ff603948207dab5caf95473a4924"
+   },
+   {
+    "path": "frames/frame_0017.jpg",
+    "seconds": 32.0,
+    "time": "00:32",
+    "reason": "uniform",
+    "bytes": 9656,
+    "sha256": "5433ff4641607578be85bd67d2a60d44b2750b2cb71b1d3340ab824e17e9194e"
+   },
+   {
+    "path": "frames/frame_0026.jpg",
+    "seconds": 50.0,
+    "time": "00:50",
+    "reason": "uniform",
+    "bytes": 11506,
+    "sha256": "23feb86ef9aa019c2faa30357b9c402a5cfccac34bfd3e9194279b1f21496943"
+   },
+   {
+    "path": "frames/frame_0035.jpg",
+    "seconds": 68.0,
+    "time": "01:08",
+    "reason": "uniform",
+    "bytes": 10184,
+    "sha256": "96d9e3d7e72a9ce198594f69ed89a6b14ca3e743684cd8e8ed06ac5d1f20e020"
+   },
+   {
+    "path": "frames/frame_0045.jpg",
+    "seconds": 88.0,
+    "time": "01:28",
+    "reason": "uniform",
+    "bytes": 12100,
+    "sha256": "bce3fb3b11562e0baaa96e4b078ac475d802b4a579a4f47bb7bbe352ccb09a58"
+   },
+   {
+    "path": "frames/frame_0053.jpg",
+    "seconds": 104.0,
+    "time": "01:44",
+    "reason": "uniform",
+    "bytes": 10928,
+    "sha256": "f923cb69f27d3b7f9b653a956c985d5183809e469d4435310c2896d5d0aca67d"
+   }
+  ]
+ },
+ "transcript": {
+  "settings": {
+   "kind": "captions",
+   "subLang": "auto",
+   "version": 2
+  },
+  "label": "captions (en, manual, unknown)",
+  "captionsChecked": false,
+  "captions": {
+   "key": "en",
+   "language": "en",
+   "kind": "manual",
+   "provenance": "unknown"
+  },
+  "noSpeech": false,
+  "gaps": [],
+  "segments": [
+   {
+    "start": 0.0,
+    "end": 4.8,
+    "text": "Most people think about backups on the day a computer stops working."
+   },
+   {
+    "start": 5.0,
+    "end": 13.8,
+    "text": "This rule takes two minutes to learn, and it is easy to remember: three, two, one."
+   },
+   {
+    "start": 14.0,
+    "end": 18.8,
+    "text": "Three means three copies of anything you would hate to lose."
+   },
+   {
+    "start": 19.0,
+    "end": 24.8,
+    "text": "The file you work on is the first copy, and you add two backups."
+   },
+   {
+    "start": 25.0,
+    "end": 31.8,
+    "text": "With only one backup, a single bad drive can still take everything."
+   },
+   {
+    "start": 32.0,
+    "end": 35.8,
+    "text": "Two means two different kinds of storage."
+   },
+   {
+    "start": 36.0,
+    "end": 41.8,
+    "text": "An external drive is fast and cheap, but it can be dropped."
+   },
+   {
+    "start": 42.0,
+    "end": 49.8,
+    "text": "A cloud service survives the drop, but it is slower to restore from."
+   },
+   {
+    "start": 50.0,
+    "end": 53.8,
+    "text": "One means one copy that lives somewhere else."
+   },
+   {
+    "start": 54.0,
+    "end": 60.8,
+    "text": "If a fire or a thief reaches your desk, a drive in the same drawer is gone as well."
+   },
+   {
+    "start": 61.0,
+    "end": 67.8,
+    "text": "The cloud copy counts, and so does a drive at a friend's house."
+   },
+   {
+    "start": 68.0,
+    "end": 71.8,
+    "text": "A backup you have never restored is only a hope."
+   },
+   {
+    "start": 72.0,
+    "end": 78.8,
+    "text": "Pick one folder, restore it to a new place, and open a few files."
+   },
+   {
+    "start": 79.0,
+    "end": 82.8,
+    "text": "Here is what my last test looked like."
+   },
+   {
+    "start": 83.0,
+    "end": 87.8,
+    "text": "Do this on the first Sunday of every month."
+   },
+   {
+    "start": 88.0,
+    "end": 91.8,
+    "text": "One warning: syncing is not a backup."
+   },
+   {
+    "start": 92.0,
+    "end": 97.8,
+    "text": "If you delete a photo by mistake, a synced folder deletes it everywhere."
+   },
+   {
+    "start": 98.0,
+    "end": 103.8,
+    "text": "A real backup keeps older versions, so you can go back."
+   },
+   {
+    "start": 104.0,
+    "end": 108.8,
+    "text": "So start today, with the drive you already own."
+   },
+   {
+    "start": 109.0,
+    "end": 115.8,
+    "text": "Turn on automatic backups, because a plan you must remember will be forgotten."
+   },
+   {
+    "start": 116.0,
+    "end": 119.8,
+    "text": "Then add the cloud copy this weekend."
+   }
+  ]
+ },
+ "errors": 0
+}

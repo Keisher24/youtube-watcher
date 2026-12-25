@@ -16,16 +16,11 @@ The native app requires Apple Silicon. Windows browser mode is experimental.
 
 ## 1. Get the app
 
-For an updater-enabled published version, download `YTWatcher-macOS.zip` from [Releases](https://github.com/Keisher24/yt-watcher/releases/latest). If the first signed release has not been published yet, use the Actions artifact below. The owner must complete the signing-secret setup in `RELEASING.md` before automatic publication works.
-
-
-Open [GitHub Actions](https://github.com/Keisher24/yt-watcher/actions), open a **successful** `Test and build` run, and download **YTWatcher-macOS-arm64** for an Apple Silicon Mac. Intel Macs are unsupported in this release. Artifact downloads normally require signing in to GitHub. Unzip the outer GitHub artifact, then unzip the app package inside it.
+Download `YTWatcher-macOS.zip` from the [latest release](https://github.com/Keisher24/youtube-watcher/releases/latest) and unzip it.
 
 Keep `Setup-YT-Watcher.command`, `INSTALL.md`, and `YT Watcher.app` together while setting up. The app can be moved to Applications afterward. A source-code ZIP is not a compiled app.
 
 These builds are ad hoc signed for local development, not Apple-notarized public releases. macOS may block an unrecognized downloaded app. Use Apple's documented process only if you trust the source; the application does not disable Gatekeeper or change your security settings.
-
-If no successful artifact exists yet, use the source-build instructions below. Do not interpret a failed workflow or missing artifact as a ready release.
 
 ## 2. Install local dependencies on a Mac
 
@@ -44,11 +39,11 @@ Each person needs their own installation of:
 1. Install [Homebrew](https://brew.sh) if you do not already have it. Complete its official setup and PATH instructions.
 2. Double-click **Setup-YT-Watcher.command**. It explains the downloads and asks before installing.
 3. Allow the one-time local installation and model warm-up to finish. WhisperX downloads about 1.5 GB; allow at least 3 GB free disk and 8 GB RAM. Large videos can require more space and memory.
-4. Open **YT Watcher.app**. In **Settings → Local video processing**, verify that all tools and WhisperX show ready.
+4. Open **YT Watcher.app**. In **Settings → Video processing**, check that it says **Ready**.
 
 The setup helper installs missing prerequisites using Homebrew and provisions the bundled watch installer's managed WhisperX environment. It does not install or sign in to an AI provider for you. It never selects a cloud transcription fallback.
 
-If the app opens but WhisperX is missing, use **Settings → Install local processing** instead. Check the download consent box first. Progress and errors appear in the installation log. The app will not start a local video run until local dependencies and WhisperX are ready. If Node.js or a supported Python is missing, run the packaged setup helper first. It is also available from **YT Watcher → Run first-time setup…** in the Mac menu bar.
+If the app opens but WhisperX is missing, use **Settings → Video processing → Install** instead. Tick the download box first. Progress and errors appear in the installation log. The app will not start a local video run until local dependencies and WhisperX are ready. If Node.js or a supported Python is missing, run the packaged setup helper first. It is also available from **YT Watcher → Run first-time setup…** in the Mac menu bar.
 
 Manual equivalent, from a source checkout:
 
@@ -73,7 +68,7 @@ codex login
 
 Complete the official sign-in using **your own account**. Your account must be eligible for the selected model and have remaining usage. Desktop and CLI sign-in availability can vary; verify the CLI rather than assuming a desktop session is sufficient.
 
-Use Codex CLI 0.171.0 or newer with **Sign in with ChatGPT**. In YT Watcher open **Settings → Refresh checks** to see the connection status. Choose Codex when creating a workspace or regenerating a saved answer.
+Use Codex CLI 0.171.0 or newer with **Sign in with ChatGPT**. In YT Watcher open **Settings** and press **Refresh** to see the connection status. Choose Codex for a new video, or when you rerun a saved one.
 
 ### Claude Code
 
@@ -87,23 +82,23 @@ claude auth status
 
 Complete authentication inside Claude Code using your own account and the method offered by Anthropic. Subscription eligibility, API billing, and limits remain subject to Anthropic's rules. YT Watcher does not offer a separate Claude Pro login, extract OAuth tokens, or send requests with the owner's account. YT Watcher drops inherited API keys and uses the CLI’s saved sign-in.
 
-In YT Watcher, refresh checks and select **Claude Code**. The installed CLI receives the transcript and sampled images and returns the answer to YT Watcher. Shell, file, and MCP tools are disabled for this analysis call; no permission-bypass flag is used.
+In YT Watcher, open **Settings**, press **Refresh**, and select **Claude**. The installed CLI receives the transcript and sampled images and returns the answer to YT Watcher. Shell, file, and MCP tools are disabled for this analysis call; no permission-bypass flag is used.
 
 ### Choose a model
 
-Leave the **Model** field blank to use the provider default. Alternatively, enter a model name or alias available to your own CLI/account, such as an alias shown by that provider. The app passes the value to the selected CLI. Choosing a model name does not grant access to it; unsupported choices return an error and preserve the extracted evidence.
+Pick a model and reasoning effort from the lists beside the provider. Seeing a model in the list does not mean your account can use it. If it cannot, you get an error and the transcript and frames are kept.
 
 ### Use another LLM
 
-Select **Evidence only**, then export Markdown from the result. It includes the extraction report and the applied prompt. The Frames tab shows sampled images. You can provide this material to another model manually. New automatic providers require an adapter; the app does not advertise universal model compatibility.
+Under **Advanced**, tick **Transcript and frames only (no AI)**, then export Markdown from the result. It includes the extraction report and the applied prompt. The Frames tab shows sampled images. You can provide this material to another model manually. New automatic providers require an adapter; the app does not advertise universal model compatibility.
 
 ## 4. Use the app
 
-1. Paste a YouTube video URL.
-2. Keep **Local · captions / WhisperX** selected.
-3. Select Codex or Claude Code before generating. To switch after a run, open its result and choose **Regenerate from saved evidence**. The new answer is saved separately and uses the existing transcript and frames.
-4. Choose your output styles and prompts, then click **Create workspace**.
-5. View the answer, applied prompts, frames, and raw report. Copy or export the result.
+1. Paste a YouTube link.
+2. Choose one or more note formats, and Codex or Claude.
+3. Press **Analyze video**.
+4. Read the notes. Click a time to see what was said and shown there.
+5. Use the **Ask** tab for questions, or **Rerun** to get notes from the other provider. Both use the saved transcript and frames.
 
 Captions are attempted first. If they are missing, local WhisperX transcribes the audio. Gemini is not required. No automatic switch to Gemini, OpenAI transcription, or Groq transcription occurs if extraction fails.
 
@@ -114,8 +109,8 @@ WhisperX transcription stays on your device. When you choose Codex or Claude, th
 Download or clone this repository, then open Terminal in the project folder:
 
 ```sh
-git clone https://github.com/Keisher24/yt-watcher.git
-cd yt-watcher
+git clone https://github.com/Keisher24/youtube-watcher.git
+cd youtube-watcher
 bash scripts/setup-mac.command
 npm test
 npm run build:mac
@@ -155,8 +150,8 @@ The managed installer has Windows/Linux CPU-package branches, but the bundled Wh
 | App says Node.js is missing | Run the setup helper; use Node 22+. Restart the app after installation. |
 | Python errors on startup | Run the setup helper; use Python 3.10+ for the app, with managed Python 3.12 for WhisperX. |
 | WhisperX is not ready | Run local setup and read the install log. Check network, disk, RAM, and the successful warm-up marker. |
-| Provider CLI not found | Install it for your own user, restart the app, and refresh checks. |
-| Sign-in expired | Run the affected provider’s sign-in command in Terminal, refresh checks, and regenerate from saved evidence. |
+| Provider CLI not found | Install it for your own user, restart the app, and press **Refresh** in Settings. |
+| Sign-in expired | Run the affected provider’s sign-in command in Terminal, press **Refresh** in Settings, then press **Try again** on the video. |
 | CLI is found but analysis fails | Check official CLI sign-in, selected model, usage limits, network, and provider errors. Found does not mean authenticated. |
 | Gemini is overloaded | Keep the local engine selected. Gemini is optional. |
 | YouTube rejects a download | Check yt-dlp's error. Update its owning installation. Do not bypass authentication or TLS checks. |
