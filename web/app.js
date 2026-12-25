@@ -85,7 +85,7 @@ let state = {
   obsidian: {vault: '', folders: []}, defaultEngine: 'local', defaultAnalysis: 'claude',
   selectedModes: new Set(['summary']), draft: blankDraft(), shortFormUrl: '', run: null, tab: 'notes', busy: false, filter: '', source: 'all', askDrafts: {}
 };
-let toastTimer, polling = false;
+let toastTimer, polling = false, pollTimer, missed = 0;
 
 function blankDraft(keep = {}) {
   return {url: '', goal: '', start: '', end: '', engine: 'local', analysis: 'claude',
@@ -111,7 +111,11 @@ async function api(url, options = {}) {
   if (res.status >= 400) throw Error(res.body.error || 'The request failed.');
   return res.body;
 }
-const post = (url, body = {}) => api(url, {method: 'POST', body: JSON.stringify(body)});
+async function post(url, body = {}) {
+  const result = await api(url, {method: 'POST', body: JSON.stringify(body)});
+  schedulePoll(2000); // This may have started work, so stop waiting at the slower idle pace.
+  return result;
+}
 async function copyText(text) { if (native) await native.postMessage({action: 'copy', text}); else await navigator.clipboard.writeText(text); }
 async function pasteText() { return native ? await native.postMessage({action: 'paste'}) : await navigator.clipboard.readText(); }
 function openExternal(url) { window.open(url, '_blank', 'noopener,noreferrer'); }
@@ -138,7 +142,7 @@ function engineOf(r) {
 }
 // One line of stage timings for a finished run, to see where the time went.
 function seconds(ms) { return ms >= 60000 ? `${Math.floor(ms / 60000)}m ${Math.round(ms % 60000 / 1000)}s` : `${(ms / 1000).toFixed(1)}s`; }
-function sizeOf(bytes) { return bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round(bytes / 1e3)} KB`; }
+function sizeOf(bytes) { return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round(bytes / 1e3)} KB`; }
 function countOf(n) { return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n); }
 function timingsOf(r) {
   const t = r.timings;
@@ -163,6 +167,33 @@ function timingsOf(r) {
     typeof t.outputTokens === 'number' && `${countOf(t.outputTokens)} out`
   ].filter(Boolean);
   return `<details class="timings"><summary>Timing · ${esc(parts.join(' · '))}</summary>${details.length ? `<p>${esc(details.join(' · '))}</p>` : ''}</details>`;
+}
+// The steps of a run in progress. `phase` is the step being worked on, saved by the server.
+function stepList(r) {
+  const steps = [['queued', 'Waiting'], ['evidence', r.engine === 'gemini' ? 'Gemini watches the video' : r.timings?.evidenceReused ? 'Transcript and frames (reused)' : 'Transcript and frames']];
+  if (r.engine === 'local' && PROVIDERS.includes(r.analysis)) steps.push(['analyze', `Notes from ${LABEL[r.analysis]}`]);
+  if (r.output?.type === 'obsidian') steps.push(['export', 'Save to Obsidian']);
+  const at = r.status === 'queued' ? 0 : Math.max(1, steps.findIndex(([id]) => id === r.phase));
+  return steps.map(([, label], i) => `<li ${i === at ? 'aria-current="step"' : i < at ? 'class="done"' : ''}>${esc(label)}</li>`).join('');
+}
+// What a stopped run still has, so the person knows what Resume will and will not repeat.
+function resumeNote(r) {
+  if (!canResume(r)) return '';
+  if (r.phase === 'export' && r.content) return 'Your notes are saved. Resuming only finishes the last step.';
+  if (r.phase === 'analyze' && r.report) return 'The transcript and frames are saved. Resuming goes straight to the AI step.';
+  return 'Resuming starts this video again. A finished download is reused.';
+}
+function evidenceLine(r) {
+  const e = r.evidence;
+  if (!e || PENDING.includes(r.status)) return '';
+  const from = {captions: ' from captions', whisperx: ' from WhisperX'}[e.source] || '';
+  const parts = [
+    e.lines ? `transcript${from}, ${e.from} to ${e.to}` : e.noSpeech ? 'no speech found' : 'no transcript',
+    e.frames ? `${e.frames} ${e.frames === 1 ? 'frame' : 'frames'}` : 'no frames',
+    e.mediaBytes ? `downloaded file (${sizeOf(e.mediaBytes)})` : ''
+  ].filter(Boolean);
+  const gaps = e.gaps.length ? ` Speech could not be transcribed at ${e.gaps.map(([a, b]) => `${a} to ${b}`).join(', ')}.` : '';
+  return `<p class="hint evidence">Saved evidence: ${esc(parts.join(' · '))}.${esc(gaps)}</p>`;
 }
 function statusPill(r) {
   if (PENDING.includes(r.status)) return '<span class="pill warn"><span class="status-dot warn"></span>Working</span>';
@@ -437,7 +468,7 @@ async function submitRun(e) {
       analysis: d.analysis, ...(d.engine === 'local' ? preferences[d.analysis] : {}), detail: d.detail, modes: [...state.selectedModes], prompts: [],
       output: d.outputType === 'obsidian' ? {type: 'obsidian', folder: d.folder} : {type: 'chat'}
     });
-    state.runs.push(run);
+    state.runs.push(run); state.version = null;
     state.draft = blankDraft({engine: d.engine, analysis: d.analysis, detail: d.detail, outputType: d.outputType, folder: d.folder});
     saveDraft();
     state.busy = false;
@@ -491,7 +522,7 @@ function renderShortForm() {
     button.textContent = 'Starting…';
     try {
       const run = await post('/runs', {kind: 'short-form', url: field.value.trim(), analysis, ...preferences[analysis]});
-      state.runs.push(run);
+      state.runs.push(run); state.version = null;
       state.shortFormUrl = '';
       if (state.page === 'shortForm') await openRun(run.id);
       else sidebar();
@@ -598,10 +629,12 @@ function renderResult() {
     </div>
   </header>
   <div class="stack">
-    ${pending ? `<div class="progress">${mascot('busy')}<div><strong id="progressStage">${esc(r.stage)}</strong><p>Long videos and local transcription can take several minutes. You can keep using the app.</p></div></div>` : ''}
+    ${pending ? `<div class="progress">${mascot('busy')}<div><strong id="progressStage">${esc(r.stage)}</strong><ol class="steps" id="progressSteps" aria-label="Steps">${stepList(r)}</ol><p>Long videos and local transcription can take several minutes. You can keep using the app.</p></div></div>` : ''}
     ${r.error ? `<div class="error-box">${esc(r.error)}</div>` : ''}
     ${r.damaged ? '<div class="error-box">Some saved text for this video is missing or damaged. The files have not been changed.</div>' : ''}
+    ${resumeNote(r) ? `<div class="notice">${esc(resumeNote(r))}</div>` : ''}
     ${timingsOf(r)}
+    ${evidenceLine(r)}
     ${r.note ? `<div class="notice"><span>Saved to Obsidian: <strong>${esc(r.note.path)}</strong></span><button class="link" id="openNote">Open in Obsidian ↗</button></div>` : ''}
     ${r.noteError ? `<div class="error-box">Couldn’t save to Obsidian: ${esc(r.noteError)}</div>` : ''}
     ${!pending && r.engine === 'local' && !PROVIDERS.includes(r.analysis) ? '<div class="notice">Only the transcript and frames were saved. Choose Codex or Claude and press Rerun to get notes.</div>' : ''}
@@ -682,22 +715,15 @@ async function installSkill(button, message = '') {
   finally { button.disabled = false; }
   if (!button.isConnected) return;
 
-  const dialog = document.createElement('dialog');
-  dialog.className = 'card skill-dialog';
-  dialog.setAttribute('aria-labelledby', 'skillTitle');
-  dialog.innerHTML = `
-    <h2 id="skillTitle">Add ${esc(skill.name)} to ${assistant}?</h2>
+  const dialog = openDialog('skill', `
+    <h2 id="dialogTitle">Add ${esc(skill.name)} to ${assistant}?</h2>
     <p class="hint">An AI wrote this from a video. ${assistant} will follow it as instructions, so read all of it first.</p>
     <div class="error-box" role="alert" ${message ? '' : 'hidden'}>${esc(message)}</div>
     ${skill.warnings.length ? `<div class="notice warn"><div><strong>Worth checking</strong><ul>${skill.warnings.map(w => `<li>${esc(w.message)}</li>`).join('')}</ul>These hints are automatic and can miss things.</div></div>` : ''}
     <pre tabindex="0" autofocus role="region" aria-label="Full skill text">${showHidden(skill.body)}</pre>
     <p class="hint">Saves to <code>${esc(homePath(skill.path))}</code></p>
     ${skill.exists ? `<p class="hint">${skill.unchanged ? 'This exact version is already there.' : 'A skill with this name is already there. The current version is kept beside it as a backup.'}</p>` : ''}
-    <div class="toolbar"><button class="button" data-close>${skill.unchanged ? 'Close' : 'Cancel'}</button>${skill.unchanged ? '' : `<button class="button primary" data-approve>${skill.exists ? 'Replace existing skill' : `Add to ${assistant}`}</button>`}</div>`;
-  // Keep app-wide shortcuts such as ⌘N from changing the page behind the dialog.
-  dialog.onkeydown = e => e.stopPropagation();
-  dialog.onclose = () => dialog.remove();
-  $('[data-close]', dialog).onclick = () => dialog.close();
+    <div class="toolbar"><button class="button" data-close>${skill.unchanged ? 'Close' : 'Cancel'}</button>${skill.unchanged ? '' : `<button class="button primary" data-approve>${skill.exists ? 'Replace existing skill' : `Add to ${assistant}`}</button>`}</div>`);
   const approve = $('[data-approve]', dialog);
   if (approve) approve.onclick = async () => {
     approve.disabled = true;
@@ -720,8 +746,6 @@ async function installSkill(button, message = '') {
       approve.disabled = false;
     }
   };
-  document.body.append(dialog);
-  dialog.showModal();
 }
 async function exportRun() {
   const r = state.run;
@@ -729,13 +753,15 @@ async function exportRun() {
     const res = await rawApi(`/runs/${r.id}/export`);
     if (res.status !== 200) throw Error('Could not export this video.');
     const filename = `${(r.title || r.videoId).replace(/[\\/:*?"<>|]/g, ' ').trim().slice(0, 120)}.md`;
-    if (native) await native.postMessage({action: 'export', text: res.body, filename});
-    else {
-      const url = URL.createObjectURL(new Blob([res.body], {type: 'text/markdown'})), a = document.createElement('a');
-      a.href = url; a.download = filename; a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-    }
+    await saveText(res.body, filename, 'text/markdown');
   } catch (e) { toast(e.message); }
+}
+/** False when the person closed the save panel. */
+async function saveText(text, filename, type) {
+  if (native) return native.postMessage({action: 'export', text, filename});
+  const url = URL.createObjectURL(new Blob([text], {type})), a = document.createElement('a');
+  a.href = url; a.download = filename; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 function renderResultBody() {
   const r = state.run, body = $('#resultBody');
@@ -754,6 +780,49 @@ function citationNote(c) {
   if (!c?.unmatched?.length) return '';
   const n = c.unmatched.length;
   return `<div class="notice warn stack">${n === 1 ? 'One time' : `${n} times`} cited here ${n === 1 ? 'has' : 'have'} no saved transcript or frame nearby, so check ${n === 1 ? 'it' : 'them'} in the video: ${esc(c.unmatched.join(', '))}.</div>`;
+}
+
+/* ---------- Check a cited time ---------- */
+const stampSeconds = text => text.trim().split(/\s*[-–]\s*/).map(time => time.split(':').reduce((n, part) => n * 60 + Number(part), 0));
+// Clicking a time shows the saved words and picture behind it. ⌘-click, or a run without saved evidence, opens the video.
+$('#page').addEventListener('click', e => {
+  const link = e.target.closest('a.ts'), r = state.run;
+  if (!link || !r || r.engine !== 'local' || !r.report || e.metaKey || e.ctrlKey || e.shiftKey || !TIMESTAMP.test(link.textContent.trim())) return;
+  e.preventDefault();
+  showSource(r, link);
+});
+async function showSource(r, link) {
+  const stamp = link.textContent.trim(), [at, to = at] = stampSeconds(stamp);
+  let source;
+  try { source = await api(`/runs/${r.id}/source?at=${at}&to=${to}`); }
+  catch (error) { toast(error.message); return; }
+  if (!link.isConnected) return;
+  const {frame, lines} = source, away = frame?.away ? `, ${Math.round(frame.away)} s ${frame.before ? 'before' : 'after'}` : '';
+  const dialog = openDialog('source', `
+    <h2 id="dialogTitle">At ${esc(stamp)}</h2>
+    ${frame ? `<figure><img src="/api/runs/${r.id}/frame?index=${frame.index}&token=${esc(token)}" alt="Video frame at ${esc(frame.time)}"><figcaption>Frame at ${esc(frame.time)}${away}</figcaption></figure>` : ''}
+    ${lines.length ? `<div class="transcript" tabindex="0" role="region" aria-label="Transcript">${lines.map(l => `<p ${l.cited ? 'class="cited"' : ''}><span>${esc(l.time)}</span>${esc(l.text)}</p>`).join('')}</div>${source.more ? '<p class="hint">This is the start of a longer part.</p>' : ''}`
+      : `<p class="hint">${source.hasTranscript ? 'Nothing was said in the saved transcript around this time.' : 'No transcript was saved for this video.'}</p>`}
+    ${!frame ? '<p class="hint">No frame was saved within a minute of this time.</p>' : ''}
+    <div class="toolbar"><button class="button" data-close autofocus>Close</button><button class="button primary" data-play>Open video at ${esc(stamp.split(/\s*[-–]\s*/)[0])} ↗</button></div>`);
+  // Bring the cited words into view, below the lines that lead up to them.
+  const box = $('.transcript', dialog), cited = box && $('.cited', box);
+  if (cited) box.scrollTop = cited.offsetTop - box.offsetTop - 40;
+  $('[data-play]', dialog).onclick = () => openExternal(link.href);
+  $('img', dialog)?.addEventListener('error', e => e.target.closest('figure').remove());
+}
+function openDialog(name, html) {
+  const dialog = document.createElement('dialog');
+  dialog.className = `card dialog ${name}-dialog`;
+  dialog.setAttribute('aria-labelledby', 'dialogTitle');
+  dialog.innerHTML = html;
+  // Keep app-wide shortcuts such as ⌘N from changing the page behind the dialog.
+  dialog.onkeydown = e => e.stopPropagation();
+  dialog.onclose = () => dialog.remove();
+  $$('[data-close]', dialog).forEach(el => el.onclick = () => dialog.close());
+  document.body.append(dialog);
+  dialog.showModal();
+  return dialog;
 }
 
 /* ---------- Ask about this video ---------- */
@@ -870,7 +939,10 @@ function inline(source, url) {
   t = t.replace(/(^|[^*\w])\*(?!\s)([^*]+?)\*(?!\*)/g, '$1<em>$2</em>');
   return t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[i])}</code>`);
 }
-function cells(line) { return line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map(c => c.trim()); }
+// An escaped \| stays inside its cell. Written without lookbehind, which macOS 13.0 to 13.2 cannot read.
+function cells(line) {
+  return line.trim().replace(/\\\|/g, '\u0001').replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.replaceAll('\u0001', '\\|').trim());
+}
 function markdown(source, url, run) {
   const frames = frameList(run);
   const lines = String(source).split('\n'), stack = [];
@@ -996,7 +1068,16 @@ function renderSettings() {
       <div class="setting mt"><div><h3>Default processing</h3><p>Gemini is optional and needs your own key.</p></div>
         <select id="defaultEngine"><option value="local" ${state.defaultEngine === 'local' ? 'selected' : ''}>On this Mac</option><option value="gemini" ${state.defaultEngine === 'gemini' ? 'selected' : ''}>Gemini</option></select></div>
     </section>
+    <section class="card" id="storageCard" aria-live="polite"></section>
+    <section class="card">
+      <div class="card-head"><h2>Help</h2></div>
+      <div class="setting"><div><h3>Diagnostics report</h3><p>A text file with versions, settings, sizes, timings and errors, for asking for help. It leaves out titles, links, transcripts and notes, and you see it before saving. Nothing is sent anywhere.</p></div>
+        <button class="button" id="diagnostics">Create report</button></div>
+    </section>
   </div>`;
+  renderStorage();
+  loadStorage();
+  $('#diagnostics').onclick = showDiagnostics;
   $('#refreshSetup').onclick = refreshSetup;
   $$('[data-copy]').forEach(el => el.onclick = async () => { try { await copyText(el.dataset.copy); toast('Copied.'); } catch (e) { toast(e.message); } });
   $('#defaultAnalysis').onchange = async e => {
@@ -1024,6 +1105,80 @@ function renderSettings() {
   };
   if ($('#cancelSetup')) $('#cancelSetup').onclick = async () => { try { await post('/setup/cancel'); toast('Stopping setup…'); } catch (e) { toast(e.message); } };
 }
+async function loadStorage() {
+  try { state.disk = await api('/storage'); } catch (error) { state.disk = {error: error.message}; }
+  renderStorage();
+}
+function renderStorage() {
+  const card = $('#storageCard'), d = state.disk;
+  if (!card) return;
+  if (!d || d.error) { card.innerHTML = `<div class="card-head"><h2>Storage</h2></div><p class="hint">${d ? esc(d.error) : 'Measuring…'}</p>`; return; }
+  const old = d.oldHistory, total = Object.values(d.size).reduce((sum, n) => sum + n, 0) + (old?.bytes || 0);
+  const row = (title, bytes, about, button = '') => `<div class="setting"><div><h3>${title} <span class="size">${sizeOf(bytes)}</span></h3><p>${about}</p></div>${button}</div>`;
+  card.innerHTML = `<div class="card-head"><h2>Storage</h2><span class="hint">${sizeOf(total)} on this Mac</span></div>
+    ${row('Downloaded videos', d.size.media, 'Only needed to process the same video again. Your notes, transcripts and frames don’t use them.', d.videos.length ? '<button class="button" id="cleanVideos">Choose what to remove</button>' : '')}
+    ${row('Frames', d.size.frames, 'The pictures shown in your notes. Removed when you delete a video.')}
+    ${row('Transcripts, notes and history', d.size.text, 'Removed when you delete a video.')}
+    ${d.leftovers.folders ? row('Unused files', d.size.leftovers, d.leftovers.removable ? 'Left behind by videos that are no longer in your library.' : 'Kept, because some saved videos are damaged and may need them.', d.leftovers.removable ? '<button class="button" id="cleanLeftovers">Remove</button>' : '') : ''}
+    ${old ? row('Old history file', old.bytes, old.keep ? esc(old.keep) : 'A copy of your history from before build 109. This version doesn’t use it.', old.keep ? '' : '<button class="button" id="cleanHistory">Remove</button>') : ''}`;
+  if ($('#cleanVideos')) $('#cleanVideos').onclick = chooseVideos;
+  if ($('#cleanLeftovers')) $('#cleanLeftovers').onclick = () => confirmClean({leftovers: true}, 'Remove unused files?', `<p>This frees ${sizeOf(d.size.leftovers)}. No video in your library uses these files.</p>`);
+  if ($('#cleanHistory')) $('#cleanHistory').onclick = () => confirmClean({oldHistory: true}, 'Remove the old history file?',
+    `<p>This frees ${sizeOf(old.bytes)}. Every video in it that you kept is already saved in the new format. Text from videos you deleted is removed for good.</p><p><strong>Build 108 and older only read this file.</strong> If you open one of those, its library will be empty.</p>`);
+}
+function chooseVideos() {
+  const videos = state.disk.videos;
+  const dialog = confirmClean(() => ({videos: picked().map(v => v.key)}), 'Remove downloaded videos', `
+    <p>Your notes, transcripts and frames stay, and Rerun and Ask keep working. Analyzing one of these videos again later will download it again.</p>
+    <div class="pick"><label><input type="checkbox" id="pickAll" autofocus><strong>Select all</strong></label>
+      ${videos.map((v, i) => `<label><input type="checkbox" data-pick="${i}"><span>${esc(v.title || `Video ${v.videoId}`)}</span><span class="size">${sizeOf(v.bytes)}</span></label>`).join('')}</div>`);
+  const boxes = $$('[data-pick]', dialog), all = $('#pickAll', dialog), button = $('[data-approve]', dialog);
+  const picked = () => boxes.filter(box => box.checked).map(box => videos[box.dataset.pick]);
+  const update = () => {
+    const chosen = picked();
+    all.checked = chosen.length === videos.length;
+    all.indeterminate = Boolean(chosen.length) && !all.checked;
+    button.disabled = !chosen.length;
+    button.textContent = chosen.length ? `Remove ${chosen.length} (${sizeOf(chosen.reduce((sum, v) => sum + v.bytes, 0))})` : 'Remove';
+  };
+  all.onchange = () => { boxes.forEach(box => { box.checked = all.checked; }); update(); };
+  boxes.forEach(box => { box.onchange = update; });
+  update();
+}
+function confirmClean(request, title, html) {
+  const dialog = openDialog('clean', `<h2 id="dialogTitle">${title}</h2>${html}<div class="error-box" role="alert" hidden></div>
+    <div class="toolbar"><button class="button" data-close>Cancel</button><button class="button danger" data-approve>Remove</button></div>`);
+  const button = $('[data-approve]', dialog);
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      const {freed, ...disk} = await post('/storage/clean', typeof request === 'function' ? request() : request);
+      state.disk = disk;
+      dialog.close();
+      renderStorage();
+      toast(`Freed ${sizeOf(freed)}.`);
+    } catch (error) {
+      const box = $('.error-box', dialog);
+      box.textContent = error.message;
+      box.hidden = false;
+      button.disabled = false;
+      loadStorage();
+    }
+  };
+  return dialog;
+}
+async function showDiagnostics(e) {
+  const button = e.target;
+  let text;
+  button.disabled = true;
+  try { ({text} = await api('/diagnostics')); } catch (error) { toast(error.message); return; } finally { button.disabled = false; }
+  if (!button.isConnected) return;
+  const dialog = openDialog('report', `<h2 id="dialogTitle">Diagnostics report</h2><p class="hint">Read it before you share it. Error messages are cleaned automatically, which can miss something.</p>
+    <pre tabindex="0" role="region" aria-label="Report">${esc(text)}</pre>
+    <div class="toolbar"><button class="button" data-close>Close</button><button class="button" data-copy-report>Copy</button><button class="button primary" data-save>Save</button></div>`);
+  $('[data-copy-report]', dialog).onclick = async () => { try { await copyText(text); dialog.close(); toast('Copied.'); } catch { toast('Clipboard unavailable. Use Save instead.'); } };
+  $('[data-save]', dialog).onclick = async () => { try { if (await saveText(text, 'yt-watcher-diagnostics.txt', 'text/plain') !== false) dialog.close(); } catch (error) { toast(error.message); } };
+}
 async function refreshSetup() {
   try {
     Object.assign(state, await api('/setup'));
@@ -1033,33 +1188,59 @@ async function refreshSetup() {
 }
 
 /* ---------- Polling ---------- */
-async function refreshRuns() { state.runs = await api('/runs'); sidebar(); }
+async function refreshRuns() {
+  const {version, runs} = await api(`/runs?known=${state.version || ''}`);
+  state.version = version;
+  if (runs) state.runs = runs;
+  sidebar();
+}
+// Every 2 seconds while something is happening, every 10 when nothing is.
+function working() {
+  const young = r => !r.title && Date.now() - Date.parse(r.createdAt) < 60000;
+  return missed > 0 || state.setup?.status === 'running' || state.runs.some(r => PENDING.includes(r.status) || young(r)) || Boolean(state.run && askPending(state.run));
+}
+function schedulePoll(ms) { clearTimeout(pollTimer); pollTimer = setTimeout(poll, ms); }
+function connection(error) {
+  missed = error ? missed + 1 : 0;
+  const el = $('#connection');
+  el.hidden = missed < 2; // One missed answer is not worth a warning.
+  el.textContent = missed < 2 ? '' : /^Reopen YT Watcher/.test(error.message) ? error.message : 'Not responding. Trying again…';
+}
+// A request to a service that stopped may never be answered, and polling must not wait for it forever.
+const answered = promise => {
+  let timer;
+  return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(Error('No answer.')), 30000); })]).finally(() => clearTimeout(timer));
+};
 async function poll() {
-  if (polling || document.hidden) return;
+  if (polling || document.hidden) return; // Showing the window again starts it at once.
   polling = true;
-  try {
-    if (state.setup?.status === 'running') {
-      const previous = state.setup.status;
-      Object.assign(state, await api('/setup'));
-      if (state.page === 'settings') {
-        if (state.setup.status !== previous) renderSettings();
-        else { if ($('#setupStage')) $('#setupStage').textContent = state.setup.stage; if ($('#setupLog')) $('#setupLog').textContent = (state.setup.logs || []).join('\n'); }
-      }
+  try { await answered(refresh()); connection(null); }
+  catch (error) { connection(error); }
+  finally { polling = false; schedulePoll(working() ? 2000 : 10000); }
+}
+async function refresh() {
+  if (state.setup?.status === 'running') {
+    const previous = state.setup.status;
+    Object.assign(state, await api('/setup'));
+    if (state.page === 'settings') {
+      if (state.setup.status !== previous) renderSettings();
+      else { if ($('#setupStage')) $('#setupStage').textContent = state.setup.stage; if ($('#setupLog')) $('#setupLog').textContent = (state.setup.logs || []).join('\n'); }
     }
-    const signature = () => JSON.stringify(state.runs.map(r => [r.status, r.title]));
-    const before = signature();
-    await refreshRuns();
-    const r = state.run;
-    if (state.page === 'result' && r && (PENDING.includes(r.status) || !r.title)) {
-      const run = await api(`/runs/${r.id}`);
-      if (state.page === 'result' && state.run?.id === run.id) {
-        const changed = r.status !== run.status || r.title !== run.title;
-        state.run = run;
-        if (changed) renderResult(); else if ($('#progressStage')) $('#progressStage').textContent = run.stage;
-      }
-    } else if (state.page === 'result' && r && askPending(r)) await refreshQuestions();
-    else if (state.page === 'library' && before !== signature()) libraryResults();
-  } catch {} finally { polling = false; }
+  }
+  const signature = () => JSON.stringify(state.runs.map(r => [r.status, r.title]));
+  const before = signature();
+  await refreshRuns();
+  const r = state.run;
+  if (state.page === 'result' && r && (PENDING.includes(r.status) || !r.title)) {
+    const run = await api(`/runs/${r.id}`);
+    if (state.page === 'result' && state.run?.id === run.id) {
+      const changed = r.status !== run.status || r.title !== run.title;
+      state.run = run;
+      if (changed) renderResult();
+      else if ($('#progressStage')) { $('#progressStage').textContent = run.stage; $('#progressSteps').innerHTML = stepList(run); }
+    }
+  } else if (state.page === 'result' && r && askPending(r)) await refreshQuestions();
+  else if (state.page === 'library' && before !== signature()) libraryResults();
 }
 
 /* ---------- Start ---------- */
@@ -1099,7 +1280,8 @@ async function init() {
       }
     } catch {}
     if (!state.status.local?.ready) navigate('settings'); else render();
-    setInterval(poll, 2000);
+    schedulePoll(2000);
+    document.addEventListener('visibilitychange', poll);
   } catch (e) {
     $('#page').innerHTML = `<div class="error-box">${esc(e.message)}<p>Close this window and reopen YT Watcher.</p></div>`;
   }

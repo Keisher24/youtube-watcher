@@ -55,8 +55,8 @@ owner.lock                    the process using this folder
 
 ## Importing old history
 
-The first start copies each run from `runs.json` and reads it back to verify it. **`runs.json` is never changed or
-deleted.** It is the way back to an older version, which would otherwise see an empty library. If an older version adds
+The first start copies each run from `runs.json` and reads it back to verify it. **`runs.json` is never changed, and
+the app never deletes it by itself.** It is the way back to an older version, which would otherwise see an empty library. If an older version adds
 runs later, the next start imports only the new ones. Runs deleted in the new version do not return.
 
 Check a folder without changing it: `node src/storage.mjs --check "<data folder>"`.
@@ -64,7 +64,8 @@ Check a folder without changing it: `node src/storage.mjs --check "<data folder>
 ## Consequences
 
 - History takes about twice the space until `runs.json` is removed.
-- **Deleting an imported run does not remove its text from the old `runs.json`.** Removing that file needs a deliberate
-  cleanup step, which is not part of this change.
+- **Deleting an imported run does not remove its text from the old `runs.json`.** The person can remove that file under
+  Settings, Storage. This is refused while any run in it is unreadable, not imported, or damaged in the new format. After
+  that, build 108 and older show an empty library.
 - Changes an older version makes to a run that was already imported are not picked up.
 - Two starts taking over the same crashed lock at the same moment as a third could, in theory, both succeed.

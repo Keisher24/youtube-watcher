@@ -46,6 +46,12 @@ stateDiagram-v2
 | If saving fails, the queue pauses and retries (5 s, up to 60 s) | A full disk is usually temporary |
 | Text of finished runs is read from disk when needed | Memory does not grow with history |
 
+The Mac window and the backend exchange one JSON message per line. The window joins the incoming bytes before decoding,
+because a chunk can end inside a character.
+
+The page asks for changes every 2 seconds while something is running and every 10 seconds otherwise. It sends the version
+of the list it already has, and gets the list back only if that changed. It asks at once when the window is shown again.
+
 If the app is killed after the AI answers but before the output is saved, that answer is lost and resuming asks again.
 If it is killed between writing an Obsidian note and recording it, resuming writes a second, numbered note.
 
@@ -64,6 +70,18 @@ flowchart TD
   frames -->|yes| save[Save evidence record]
   frames -->|no| extract[Extract frames] --> save
 ```
+
+## What is kept on disk
+
+| Part | Needed for | Removed when |
+|---|---|---|
+| Downloaded video and audio | Processing the same video again | The person picks it in Settings, or deletes the video |
+| Frames, transcript and record | Notes, questions, reruns, checking cited times | The last run that uses them is deleted |
+| Notes and history | The library | The run is deleted |
+| `runs.json` from build 108 and older | Going back to those builds | The person removes it in Settings |
+
+Nothing is cleaned up automatically. Cleanup waits for a running video, never follows symbolic links, and counts a file
+shared by several runs once (`src/disk.mjs`).
 
 The rules are in [ADR 2](adr/0002-evidence-manifest.md). How questions choose their evidence is in
 [ADR 3](adr/0003-ask-about-this-video.md), and what has been measured is in [AI evaluation](AI_EVALUATION.md). Storage is described in [ADR 1](adr/0001-file-storage.md).
