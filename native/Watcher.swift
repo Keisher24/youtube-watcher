@@ -12,7 +12,7 @@ final class WatcherApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     var serviceReady = false
     var serviceInput: FileHandle?
     var pending: [String: ([String: Any]) -> Void] = [:]
-    var buffer = ""
+    var buffer = Data()
     var downloadName = "workspace.md"
     var nodePaths: [String] { [ProcessInfo.processInfo.environment["YT_WATCHER_NODE"] ?? "", "/opt/homebrew/bin/node", "/usr/local/bin/node"] }
 
@@ -122,11 +122,12 @@ final class WatcherApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             guard !data.isEmpty else { return }
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                self.buffer += String(data: data, encoding: .utf8) ?? ""
-                while let range = self.buffer.range(of: "\n") {
-                    let line = String(self.buffer[..<range.lowerBound])
-                    self.buffer = String(self.buffer[range.upperBound...])
-                    guard let payload = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
+                // Join bytes, not text. A chunk can end in the middle of a character, and decoding it alone would lose it.
+                self.buffer.append(data)
+                while let newline = self.buffer.firstIndex(of: 10) {
+                    let line = Data(self.buffer[..<newline])
+                    self.buffer = Data(self.buffer[self.buffer.index(after: newline)...])
+                    guard let payload = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
                     if payload["ready"] as? Bool == true && !self.serviceReady {
                         self.serviceReady = true
                         self.web.load(URLRequest(url: URL(string: "watcher://app/")!))
@@ -235,7 +236,7 @@ final class WatcherApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     }
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
         let alert = NSAlert(); alert.messageText = message
-        alert.addButton(withTitle: "Delete workspace"); alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Delete"); alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { response in completionHandler(response == .alertFirstButtonReturn) }
     }
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }

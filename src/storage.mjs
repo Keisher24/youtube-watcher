@@ -5,7 +5,8 @@
 //   runs/<id>/run.json             small metadata record; replacing it is the commit point
 //   runs/<id>/report.<hash>.md     evidence text, written before the record that names it
 //   runs/<id>/content.<hash>.md    AI output, written before the record that names it
-//   runs.json                      history from version 1.3 and earlier. Read, never written.
+//   runs.json                      history from version 1.3 and earlier. Never written. Removed only if the
+//                                  person asks, and only once every run in it is safely saved here.
 //
 // Every JSON file keeps its previous version as <name>.bak. A damaged file is reported and
 // left in place: it is never treated as "no data" and never overwritten.
@@ -371,12 +372,36 @@ async function load(directory, fs, release) {
     return next;
   }
 
+  /** The old history file: its size, and why it has to stay, if it does. Null when there is none. */
+  async function legacyState() {
+    let text;
+    try { text = await fs.readFile(legacyFile, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+    const state = keep => ({bytes: Buffer.byteLength(text), keep});
+    const {runs: found, rejected} = parseLegacy(text);
+    if (!found || rejected) return state('Part of this file could not be read, so it is kept.');
+    if (sha256(text) !== legacyHash || found.some(run => !imported.has(run.id))) return state('This file has changed. Reopen YT Watcher to read it first.');
+    if (unreadable.length) return state('Some saved runs are damaged and this file may still hold their text, so it is kept.');
+    for (const run of found) {
+      // A run that is no longer here was deleted by the person.
+      if (records.has(run.id) && (await payload(run.id)).damaged.length) return state('Some saved text is damaged and this file may still hold it, so it is kept.');
+    }
+    return state(null);
+  }
+
+  async function removeLegacy() {
+    const state = await legacyState();
+    if (state?.keep) throw new StorageError('KEEP', state.keep);
+    if (!state) return;
+    await fs.rm(legacyFile);
+    await syncDirectory(fs, directory);
+  }
+
   async function close() {
     await Promise.all([...chains.values(), settingsChain.catch(() => {})]);
     await release();
   }
 
-  return {directory, runs, notices, unreadable, importedNow, settings: loaded.value, save, payload, remove, saveSettings, close};
+  return {directory, runs, notices, unreadable, importedNow, settings: loaded.value, save, payload, remove, saveSettings, legacyState, removeLegacy, close};
 }
 
 /** Parse a version 1.3 runs.json. `runs` is null when the file is not a readable list. */

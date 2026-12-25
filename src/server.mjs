@@ -6,12 +6,15 @@ import path from 'node:path';
 import os from 'node:os';
 import {PassThrough, Writable} from 'node:stream';
 import {fileURLToPath} from 'node:url';
-import {randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
+import {createHash,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {synthesize as synthesizeProvider,prepareQuestion,PROVIDERS} from './synthesize.mjs';
 import {checkCitations,speechOf} from './ask.mjs';
 import {probeProvider} from './provider-security.mjs';
 import {frameFile,isManifestPath,listFrames,readManifest} from './evidence.mjs';
 import {openStore,describeStorageError,StorageError} from './storage.mjs';
+import {measure,removeLeftovers,removeMedia} from './disk.mjs';
+import {evidenceSummary,sourceAt} from './source-view.mjs';
+import {appVersion,diagnosticsText} from './diagnostics.mjs';
 import {findExecutable,runtimeEnv,redact,runChild} from './runtime.mjs';
 import {SkillInstallError,installSkill,previewSkill} from './skill-install.mjs';
 import {MODES,PROMPTS,validateRun,buildPrompt,extractSkill,noteName,reportMetadata,linkTimestamps} from './domain.mjs';
@@ -46,7 +49,7 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
   const token=randomBytes(32).toString('hex'), jobs=new Map();
   // One video at a time, because that work is heavy for the Mac. Questions only wait for other questions.
   const active={video:null,question:null},activeRun=id=>Object.values(active).find(run=>run?.id===id);
-  let closing=false,setupTask=null,setupController=null;
+  let closing=false,cleaning=false,setupTask=null,setupController=null;
   let setupState={status:'idle',stage:'',logs:[]};
   let settings={prompts:PROMPTS,defaultEngine:'local',defaultAnalysis:'claude',obsidianVault:'',obsidianFolders:[]};
   settings={...settings,...store.settings};
@@ -103,7 +106,7 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
     const view=await full(job);
     // Only the frames the AI received may be shown in its answer.
     const frames=(await listFrames(view,dataDir)).map(({time},i)=>({time,...(job.framesSent&&!job.framesSent.includes(i+1)?{sent:false}:{})}));
-    return {...view,frames,questions:isQuestion(job)?[]:await questionsOf(job)};
+    return {...view,frames,...(isQuestion(job)?{questions:[]}:{questions:await questionsOf(job),evidence:await evidenceSummary(view,dataDir)})};
   }
   const questionJobs=job=>[...jobs.values()].filter(j=>isQuestion(j)&&j.parentId===job.id).sort((a,b)=>a.createdAt.localeCompare(b.createdAt));
   async function questionsOf(job){
@@ -190,6 +193,26 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
   }
   const publicJob=({report,content,...j})=>j;
   const libraryRuns=()=>[...jobs.values()].filter(job=>!isQuestion(job)).map(publicJob);
+  // Disk use for Settings. File paths stay in the backend.
+  const diskUse=()=>measure(dataDir,[...jobs.values()],{complete:!store.unreadable.length});
+  async function storageView(){
+    const disk=await diskUse();
+    return {size:disk.size,videos:disk.videos.map(({files,...video})=>video),leftovers:{folders:disk.leftovers.length,removable:disk.leftoversRemovable},oldHistory:await store.legacyState()};
+  }
+  // Removes only what the person picked. No video runs meanwhile, because a run may be reusing these files.
+  async function cleanStorage({videos,leftovers,oldHistory}){
+    if(cleaning||active.video||setupTask)return {status:409,error:'Wait for the current video to finish, then try again.'};
+    cleaning=true;
+    try{
+      const before=await diskUse(),total=({size})=>Object.values(size).reduce((sum,n)=>sum+n,0);
+      let failed=[],freed=0;
+      if(oldHistory){const old=await store.legacyState();await store.removeLegacy();freed=old?.bytes||0;}
+      else{failed=leftovers?await removeLeftovers(dataDir,before):await removeMedia(before,videos);freed=total(before)-total(await diskUse());}
+      if(failed.length)return {status:500,error:`${failed.length} ${failed.length===1?'file':'files'} could not be removed (${[...new Set(failed)].join(', ')}). Everything else is unchanged.`};
+      return {status:200,freed,...await storageView()};
+    }catch(error){if(error.code==='KEEP')return {status:409,error:error.message};throw error;}
+    finally{cleaning=false;void pump();}
+  }
   async function startPython(args,{input,onLog,signal}={}) {
     const result=await runChild(python,[path.join(ROOT,'src/runner.py'),...args],{
       cwd:ROOT,env:runtimeEnv(),input:input?JSON.stringify(input):'',onLog,signal,
@@ -270,7 +293,7 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
   });
   async function pump(){await Promise.all([pumpLane('video'),pumpLane('question')]);}
   async function pumpLane(lane){
-    if(active[lane]||closing||setupTask||storageError)return;
+    if(active[lane]||closing||setupTask||storageError||(cleaning&&lane==='video'))return;
     const waiting=[...jobs.values()].filter(j=>j.status==='queued'&&!unsaved.has(j.id)&&isQuestion(j)===(lane==='question'));
     const job=waiting.sort((a,b)=>String(a.queuedAt||a.createdAt).localeCompare(String(b.queuedAt||b.createdAt)))[0];
     if(!job)return;
@@ -406,14 +429,29 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
         }
         if(req.method==='POST'&&url.pathname==='/api/setup'){
           if(body.consent!==true)return json(400,{error:'Confirm the package and model downloads before installing WhisperX.'});
-          if(setupTask||active.video||active.question||[...jobs.values()].some(j=>j.status==='queued'))return json(409,{error:'Finish or cancel running work before starting setup.'});
+          if(setupTask||cleaning||active.video||active.question||[...jobs.values()].some(j=>j.status==='queued'))return json(409,{error:'Finish or cancel running work before starting setup.'});
           setupState={status:'running',stage:'Starting local video setup…',logs:[]};setupController=new AbortController();
           setupTask=doSetup();return json(202,setupSnapshot());
         }
         if(req.method==='POST'&&url.pathname==='/api/setup/cancel'){
           setupController?.abort();return json(200,setupSnapshot());
         }
-        if(req.method==='GET'&&url.pathname==='/api/runs')return json(200,libraryRuns());
+        if(req.method==='GET'&&url.pathname==='/api/runs'){
+          // With ?known=<version> the list is only sent when it changed. Without it, the plain list as before.
+          const runs=libraryRuns(),known=url.searchParams.get('known');if(known===null)return json(200,runs);
+          const version=createHash('sha256').update(JSON.stringify(runs)).digest('hex').slice(0,16);
+          return json(200,known===version?{version}:{version,runs});
+        }
+        if(req.method==='GET'&&url.pathname==='/api/storage')return json(200,await storageView());
+        if(req.method==='POST'&&url.pathname==='/api/storage/clean'){
+          const {videos,leftovers,oldHistory}=body||{},list=Array.isArray(videos)&&videos.length>0&&videos.length<=1000&&videos.every(key=>typeof key==='string');
+          if([list,leftovers===true,oldHistory===true].filter(Boolean).length!==1)return json(400,{error:'Choose what to remove.'});
+          const {status,...result}=await cleanStorage({videos,leftovers:leftovers===true,oldHistory:oldHistory===true});return json(status,result);
+        }
+        if(req.method==='GET'&&url.pathname==='/api/diagnostics'){
+          const [version,status,providers,disk,old]=await Promise.all([appVersion(ROOT),readStatus().catch(()=>({})),providerStatus(),diskUse(),store.legacyState().catch(()=>null)]);
+          return json(200,{text:diagnosticsText({version,status,providers,disk,legacyBytes:old?.bytes,storageError,notices:store.notices.length,jobs:[...jobs.values()],vault:settings.obsidianVault,home:homeDir})});
+        }
         if(req.method==='PUT'&&url.pathname==='/api/settings'){
           if(body.prompts===undefined)body.prompts=settings.prompts;
           if(!Array.isArray(body.prompts)||body.prompts.length!==4||body.prompts.some(p=>!p||typeof p.id!=='string'||typeof p.name!=='string'||!p.name.trim()||p.name.length>120||typeof p.text!=='string'||p.text.length>8000)||new Set(body.prompts.map(p=>p.id)).size!==4||body.prompts.some(p=>!PROMPTS.some(d=>d.id===p.id)))return json(400,{error:'Provide four named prompts, each under 8,000 characters.'});
@@ -439,7 +477,7 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
           const problem=await preflight(run);if(problem)return json(problem.status,{error:problem.error});
           const job={...run,id:randomUUID(),createdAt:new Date().toISOString(),status:'queued',phase:'queued',stage:'Waiting in queue',title:null,channel:null};await enqueue(job);void fillTitle(job);return json(201,await detail(job));
         }
-        const match=url.pathname.match(/^\/api\/runs\/([a-f0-9-]+)(?:\/(cancel|export|frame|regenerate|resume|obsidian|skill|ask))?$/);
+        const match=url.pathname.match(/^\/api\/runs\/([a-f0-9-]+)(?:\/(cancel|export|frame|source|regenerate|resume|obsidian|skill|ask))?$/);
         if(match){const job=jobs.get(match[1]);if(!job||removing.has(job.id))return json(404,{error:'Run not found.'});
           if(isQuestion(job)&&!['cancel','resume',undefined].includes(match[2]))return json(404,{error:'Open the video to use this.'});
           if(req.method==='GET'&&!match[2]){const view=await detail(job),skill=extractSkill(view.content);return json(200,{...view,skill:skill&&{name:skill.name,description:skill.description}});}
@@ -530,6 +568,11 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
             const asked=(await questionsOf(job)).filter(q=>q.content).map((q,i)=>`${i?'':'\n## Questions and answers\n'}\n### ${q.question.replace(/\s+/g,' ')}\n\n${linkTimestamps(q.content.replace(/^\s*<!--frame:\d+-->\s*$/gm,'').trim(),job.url)}\n`).join('');
             const text=`# ${job.title||`${job.kind==='short-form'?'Short-form video':'YouTube video'} ${job.videoId}`}\n\nSource: ${job.url}${job.channel?`\nChannel: ${job.channel}`:''}\nCreated: ${job.createdAt.slice(0,10)}\n\n${job.prompts?.length ? buildPrompt(job) + '\n\n' : ''}Outputs: ${job.modes.map(modeName).join(', ')}${job.goal?`\nGoal: ${job.goal}`:''}\n\n${job.engine==='local'&&!['codex','claude'].includes(job.analysis)?'Local evidence only. No AI model has processed this video yet.\n\n':''}${linkTimestamps(view.content||view.report||job.error||'No output yet.',job.url)}\n${asked}`;
             res.writeHead(200,{'Content-Type':'text/markdown; charset=utf-8','Content-Disposition':`attachment; filename="${noteName(job.title||job.videoId).replace(/[^\x20-\x7e]/g,'_')}.md"`});return res.end(text);
+          }
+          if(req.method==='GET'&&match[2]==='source'){
+            const at=Number(url.searchParams.get('at')||NaN),to=Number(url.searchParams.get('to')??at);
+            if(!Number.isFinite(at)||at<0||!Number.isFinite(to))return json(400,{error:'Choose a time in the video.'});
+            return json(200,await sourceAt(await full(job),dataDir,{at,to:Math.max(at,to)}));
           }
           if(req.method==='GET'&&match[2]==='frame'){
             const n=Number(url.searchParams.get('index')),view=await full(job),frames=await listFrames(view,dataDir);
