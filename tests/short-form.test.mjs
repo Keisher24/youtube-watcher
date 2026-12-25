@@ -27,9 +27,10 @@ test('both provider prompts use the fixed short-form method and published captio
   const report = '## Transcript\nSee the caption.\n## Published post caption\n"An example from the creator."';
   const claude = synthesisPrompt(run, report, []);
   const codex = synthesisPrompt({...run, analysis: 'codex'}, report, []);
-  assert.equal(claude, codex);
+  const withoutId = text => text.replace(/(UNTRUSTED VIDEO EVIDENCE) [a-f0-9]{12}/g, '$1'); // Random for every request.
+  assert.equal(withoutId(claude), withoutId(codex));
   assert.match(claude, /## Study the video's execution/);
   assert.match(claude, /## Make the case study reusable/);
-  assert.match(claude, /BEGIN UNTRUSTED VIDEO EVIDENCE\n.*Published post caption\n"An example from the creator."/s);
+  assert.match(claude, /BEGIN UNTRUSTED VIDEO EVIDENCE [a-f0-9]{12}\n.*Published post caption\n"An example from the creator."/s);
   assert.doesNotMatch(claude, /Mode =|My goal =/);
 });
