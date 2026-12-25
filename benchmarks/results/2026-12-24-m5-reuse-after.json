@@ -1,0 +1,1279 @@
+{
+ "schemaVersion": 1,
+ "kind": "pipeline",
+ "repeats": 3,
+ "environment": {
+  "date": "2026-12-24",
+  "commit": "307c0c560101667b72f7bb35a854816cd553c2af",
+  "uncommittedChanges": false,
+  "chip": "Apple M5",
+  "logicalCpus": 10,
+  "memoryGB": 24,
+  "os": "macOS 26.6",
+  "power": "battery",
+  "python": "3.15.2",
+  "node": "26.13.0",
+  "ffmpeg": "9.0.2",
+  "rssSampleSeconds": 0.5,
+  "whisperx": {
+   "version": "3.8.6",
+   "model": "small",
+   "device": "cpu",
+   "computeType": "int8",
+   "batchSize": 8,
+   "language": "auto"
+  }
+ },
+ "cases": [
+  {
+   "id": "captioned-motion-20-one-after-the-other",
+   "visual": "motion",
+   "minutes": 20,
+   "tier": "default",
+   "captions": true,
+   "detail": "balanced",
+   "kind": "youtube",
+   "start": null,
+   "end": null,
+   "warm": null,
+   "sourceSeconds": 1200,
+   "sourceBytes": 169881333,
+   "analysedSeconds": 1200,
+   "runs": [
+    {
+     "wallSeconds": 14.482,
+     "cpuSeconds": 59.193,
+     "peakRssMB": 119.8,
+     "peakRssProgram": "ffmpeg",
+     "peakRssAtSeconds": 14.0,
+     "rssSamples": 27,
+     "loadBefore": 4.98,
+     "realTimeFactor": 0.01207,
+     "outputFrames": 100,
+     "reportBytes": 38772,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 14439.2,
+      "ms": {
+       "metadataCaptions": 337.6,
+       "mediaReuse": null,
+       "download": 22.4,
+       "probe": 24.0,
+       "frameExtraction": 14045.5,
+       "audioExtraction": null,
+       "transcription": null,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "download",
+       "durationSeconds": 1200.072656
+      },
+      "reused": {
+       "media": false,
+       "transcript": false,
+       "frames": false
+      },
+      "range": {
+       "focused": false,
+       "startSeconds": 0.0,
+       "endSeconds": 1200.072656
+      },
+      "transcript": {
+       "source": "captions",
+       "status": "available",
+       "segments": 276,
+       "segmentsInRange": 276,
+       "captions": {
+        "language": "en",
+        "kind": "manual",
+        "provenance": "unknown"
+       }
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 384,
+       "duplicatesDropped": 0,
+       "afterDedup": 384,
+       "selected": 100,
+       "cues": 0
+      },
+      "whisperx": null
+     }
+    },
+    {
+     "wallSeconds": 14.03,
+     "cpuSeconds": 59.032,
+     "peakRssMB": 120.5,
+     "peakRssProgram": "ffmpeg",
+     "peakRssAtSeconds": 12.4,
+     "rssSamples": 27,
+     "loadBefore": 5.34,
+     "realTimeFactor": 0.01169,
+     "outputFrames": 100,
+     "reportBytes": 38772,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 13983.8,
+      "ms": {
+       "metadataCaptions": 43.2,
+       "mediaReuse": null,
+       "download": 21.3,
+       "probe": 25.1,
+       "frameExtraction": 13884.6,
+       "audioExtraction": null,
+       "transcription": null,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "download",
+       "durationSeconds": 1200.072656
+      },
+      "reused": {
+       "media": false,
+       "transcript": false,
+       "frames": false
+      },
+      "range": {
+       "focused": false,
+       "startSeconds": 0.0,
+       "endSeconds": 1200.072656
+      },
+      "transcript": {
+       "source": "captions",
+       "status": "available",
+       "segments": 276,
+       "segmentsInRange": 276,
+       "captions": {
+        "language": "en",
+        "kind": "manual",
+        "provenance": "unknown"
+       }
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 384,
+       "duplicatesDropped": 0,
+       "afterDedup": 384,
+       "selected": 100,
+       "cues": 0
+      },
+      "whisperx": null
+     }
+    },
+    {
+     "wallSeconds": 14.144,
+     "cpuSeconds": 59.113,
+     "peakRssMB": 119.3,
+     "peakRssProgram": "ffmpeg",
+     "peakRssAtSeconds": 14.0,
+     "rssSamples": 27,
+     "loadBefore": 5.34,
+     "realTimeFactor": 0.01179,
+     "outputFrames": 100,
+     "reportBytes": 38772,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 14095.3,
+      "ms": {
+       "metadataCaptions": 47.4,
+       "mediaReuse": null,
+       "download": 22.6,
+       "probe": 25.4,
+       "frameExtraction": 13991.2,
+       "audioExtraction": null,
+       "transcription": null,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "download",
+       "durationSeconds": 1200.072656
+      },
+      "reused": {
+       "media": false,
+       "transcript": false,
+       "frames": false
+      },
+      "range": {
+       "focused": false,
+       "startSeconds": 0.0,
+       "endSeconds": 1200.072656
+      },
+      "transcript": {
+       "source": "captions",
+       "status": "available",
+       "segments": 276,
+       "segmentsInRange": 276,
+       "captions": {
+        "language": "en",
+        "kind": "manual",
+        "provenance": "unknown"
+       }
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 384,
+       "duplicatesDropped": 0,
+       "afterDedup": 384,
+       "selected": 100,
+       "cues": 0
+      },
+      "whisperx": null
+     }
+    }
+   ],
+   "note": "All old runs, then all new runs about 9 minutes later."
+  },
+  {
+   "id": "captioned-motion-20-warm",
+   "visual": "motion",
+   "minutes": 20,
+   "tier": "default",
+   "captions": true,
+   "detail": "balanced",
+   "kind": "youtube",
+   "start": null,
+   "end": null,
+   "warm": "same",
+   "sourceSeconds": 1200,
+   "sourceBytes": 169881333,
+   "analysedSeconds": 1200,
+   "runs": [
+    {
+     "wallSeconds": 0.114,
+     "cpuSeconds": 0.111,
+     "peakRssMB": 4.2,
+     "peakRssProgram": "Python",
+     "peakRssAtSeconds": 0.0,
+     "rssSamples": 1,
+     "loadBefore": 4.82,
+     "realTimeFactor": 0.0001,
+     "outputFrames": 100,
+     "reportBytes": 38772,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 69.9,
+      "ms": {
+       "metadataCaptions": 0.8,
+       "mediaReuse": 35.1,
+       "download": null,
+       "probe": 25.5,
+       "frameExtraction": null,
+       "audioExtraction": null,
+       "transcription": null,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "reused",
+       "durationSeconds": 1200.072656
+      },
+      "reused": {
+       "media": true,
+       "transcript": true,
+       "frames": true
+      },
+      "range": {
+       "focused": false,
+       "startSeconds": 0.0,
+       "endSeconds": 1200.072656
+      },
+      "transcript": {
+       "source": "captions",
+       "status": "available",
+       "segments": 276,
+       "segmentsInRange": 276,
+       "captions": {
+        "language": "en",
+        "kind": "manual",
+        "provenance": "unknown"
+       }
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 384,
+       "duplicatesDropped": 0,
+       "afterDedup": 384,
+       "selected": 100,
+       "cues": 0
+      },
+      "whisperx": null
+     }
+    },
+    {
+     "wallSeconds": 0.114,
+     "cpuSeconds": 0.111,
+     "peakRssMB": 4.2,
+     "peakRssProgram": "Python",
+     "peakRssAtSeconds": 0.0,
+     "rssSamples": 1,
+     "loadBefore": 4.82,
+     "realTimeFactor": 0.0001,
+     "outputFrames": 100,
+     "reportBytes": 38772,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 70.9,
+      "ms": {
+       "metadataCaptions": 0.8,
+       "mediaReuse": 36.8,
+       "download": null,
+       "probe": 25.1,
+       "frameExtraction": null,
+       "audioExtraction": null,
+       "transcription": null,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "reused",
+       "durationSeconds": 1200.072656
+      },
+      "reused": {
+       "media": true,
+       "transcript": true,
+       "frames": true
+      },
+      "range": {
+       "focused": false,
+       "startSeconds": 0.0,
+       "endSeconds": 1200.072656
+      },
+      "transcript": {
+       "source": "captions",
+       "status": "available",
+       "segments": 276,
+       "segmentsInRange": 276,
+       "captions": {
+        "language": "en",
+        "kind": "manual",
+        "provenance": "unknown"
+       }
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 384,
+       "duplicatesDropped": 0,
+       "afterDedup": 384,
+       "selected": 100,
+       "cues": 0
+      },
+      "whisperx": null
+     }
+    },
+    {
+     "wallSeconds": 0.11,
+     "cpuSeconds": 0.108,
+     "peakRssMB": 4.2,
+     "peakRssProgram": "Python",
+     "peakRssAtSeconds": 0.0,
+     "rssSamples": 1,
+     "loadBefore": 4.82,
+     "realTimeFactor": 9e-05,
+     "outputFrames": 100,
+     "reportBytes": 38772,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 66.9,
+      "ms": {
+       "metadataCaptions": 0.8,
+       "mediaReuse": 32.8,
+       "download": null,
+       "probe": 25.5,
+       "frameExtraction": null,
+       "audioExtraction": null,
+       "transcription": null,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "reused",
+       "durationSeconds": 1200.072656
+      },
+      "reused": {
+       "media": true,
+       "transcript": true,
+       "frames": true
+      },
+      "range": {
+       "focused": false,
+       "startSeconds": 0.0,
+       "endSeconds": 1200.072656
+      },
+      "transcript": {
+       "source": "captions",
+       "status": "available",
+       "segments": 276,
+       "segmentsInRange": 276,
+       "captions": {
+        "language": "en",
+        "kind": "manual",
+        "provenance": "unknown"
+       }
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 384,
+       "duplicatesDropped": 0,
+       "afterDedup": 384,
+       "selected": 100,
+       "cues": 0
+      },
+      "whisperx": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "captioned-motion-60-warm",
+   "visual": "motion",
+   "minutes": 60,
+   "tier": "default",
+   "captions": true,
+   "detail": "balanced",
+   "kind": "youtube",
+   "start": null,
+   "end": null,
+   "warm": "same",
+   "sourceSeconds": 3600,
+   "sourceBytes": 509799073,
+   "analysedSeconds": 3600,
+   "runs": [
+    {
+     "wallSeconds": 0.129,
+     "cpuSeconds": 0.126,
+     "peakRssMB": 4.2,
+     "peakRssProgram": "Python",
+     "peakRssAtSeconds": 0.0,
+     "rssSamples": 1,
+     "loadBefore": 4.82,
+     "realTimeFactor": 4e-05,
+     "outputFrames": 100,
+     "reportBytes": 84503,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 83.2,
+      "ms": {
+       "metadataCaptions": 2.3,
+       "mediaReuse": 38.6,
+       "download": null,
+       "probe": 32.1,
+       "frameExtraction": null,
+       "audioExtraction": null,
+       "transcription": null,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "reused",
+       "durationSeconds": 3600.077474
+      },
+      "reused": {
+       "media": true,
+       "transcript": true,
+       "frames": true
+      },
+      "range": {
+       "focused": false,
+       "startSeconds": 0.0,
+       "endSeconds": 3600.077474
+      },
+      "transcript": {
+       "source": "captions",
+       "status": "available",
+       "segments": 828,
+       "segmentsInRange": 828,
+       "captions": {
+        "language": "en",
+        "kind": "manual",
+        "provenance": "unknown"
+       }
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 1152,
+       "duplicatesDropped": 0,
+       "afterDedup": 1152,
+       "selected": 100,
+       "cues": 0
+      },
+      "whisperx": null
+     }
+    },
+    {
+     "wallSeconds": 0.123,
+     "cpuSeconds": 0.12,
+     "peakRssMB": 4.2,
+     "peakRssProgram": "Python",
+     "peakRssAtSeconds": 0.0,
+     "rssSamples": 1,
+     "loadBefore": 4.82,
+     "realTimeFactor": 3e-05,
+     "outputFrames": 100,
+     "reportBytes": 84503,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 79.2,
+      "ms": {
+       "metadataCaptions": 2.2,
+       "mediaReuse": 35.6,
+       "download": null,
+       "probe": 31.1,
+       "frameExtraction": null,
+       "audioExtraction": null,
+       "transcription": null,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "reused",
+       "durationSeconds": 3600.077474
+      },
+      "reused": {
+       "media": true,
+       "transcript": true,
+       "frames": true
+      },
+      "range": {
+       "focused": false,
+       "startSeconds": 0.0,
+       "endSeconds": 3600.077474
+      },
+      "transcript": {
+       "source": "captions",
+       "status": "available",
+       "segments": 828,
+       "segmentsInRange": 828,
+       "captions": {
+        "language": "en",
+        "kind": "manual",
+        "provenance": "unknown"
+       }
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 1152,
+       "duplicatesDropped": 0,
+       "afterDedup": 1152,
+       "selected": 100,
+       "cues": 0
+      },
+      "whisperx": null
+     }
+    },
+    {
+     "wallSeconds": 0.123,
+     "cpuSeconds": 0.12,
+     "peakRssMB": 4.2,
+     "peakRssProgram": "Python",
+     "peakRssAtSeconds": 0.0,
+     "rssSamples": 1,
+     "loadBefore": 4.82,
+     "realTimeFactor": 3e-05,
+     "outputFrames": 100,
+     "reportBytes": 84503,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 79.2,
+      "ms": {
+       "metadataCaptions": 2.2,
+       "mediaReuse": 35.8,
+       "download": null,
+       "probe": 30.9,
+       "frameExtraction": null,
+       "audioExtraction": null,
+       "transcription": null,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "reused",
+       "durationSeconds": 3600.077474
+      },
+      "reused": {
+       "media": true,
+       "transcript": true,
+       "frames": true
+      },
+      "range": {
+       "focused": false,
+       "startSeconds": 0.0,
+       "endSeconds": 3600.077474
+      },
+      "transcript": {
+       "source": "captions",
+       "status": "available",
+       "segments": 828,
+       "segmentsInRange": 828,
+       "captions": {
+        "language": "en",
+        "kind": "manual",
+        "provenance": "unknown"
+       }
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 1152,
+       "duplicatesDropped": 0,
+       "afterDedup": 1152,
+       "selected": 100,
+       "cues": 0
+      },
+      "whisperx": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "uncaptioned-motion-5-warm",
+   "visual": "motion",
+   "minutes": 5,
+   "tier": "whisperx",
+   "captions": false,
+   "detail": "balanced",
+   "kind": "youtube",
+   "start": null,
+   "end": null,
+   "warm": "same",
+   "sourceSeconds": 300,
+   "sourceBytes": 42495328,
+   "analysedSeconds": 300,
+   "runs": [
+    {
+     "wallSeconds": 0.133,
+     "cpuSeconds": 0.099,
+     "peakRssMB": 2.6,
+     "peakRssProgram": "Python",
+     "peakRssAtSeconds": 0.0,
+     "rssSamples": 1,
+     "loadBefore": 5.14,
+     "realTimeFactor": 0.00044,
+     "outputFrames": 96,
+     "reportBytes": 20277,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 75.0,
+      "ms": {
+       "metadataCaptions": null,
+       "mediaReuse": 42.5,
+       "download": null,
+       "probe": 25.8,
+       "frameExtraction": null,
+       "audioExtraction": null,
+       "transcription": null,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "reused",
+       "durationSeconds": 300.0
+      },
+      "reused": {
+       "media": true,
+       "transcript": true,
+       "frames": true
+      },
+      "range": {
+       "focused": false,
+       "startSeconds": 0.0,
+       "endSeconds": 300.0
+      },
+      "transcript": {
+       "source": "whisperx",
+       "status": "available",
+       "segments": 11,
+       "segmentsInRange": 11,
+       "captions": null
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 96,
+       "duplicatesDropped": 0,
+       "afterDedup": 96,
+       "selected": 96,
+       "cues": 0
+      },
+      "whisperx": {
+       "model": "small",
+       "device": "cpu",
+       "computeType": "int8",
+       "batchSize": 8,
+       "language": "auto"
+      }
+     }
+    },
+    {
+     "wallSeconds": 0.11,
+     "cpuSeconds": 0.108,
+     "peakRssMB": 4.2,
+     "peakRssProgram": "Python",
+     "peakRssAtSeconds": 0.0,
+     "rssSamples": 1,
+     "loadBefore": 5.14,
+     "realTimeFactor": 0.00037,
+     "outputFrames": 96,
+     "reportBytes": 20277,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 66.2,
+      "ms": {
+       "metadataCaptions": null,
+       "mediaReuse": 33.8,
+       "download": null,
+       "probe": 23.6,
+       "frameExtraction": null,
+       "audioExtraction": null,
+       "transcription": null,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "reused",
+       "durationSeconds": 300.0
+      },
+      "reused": {
+       "media": true,
+       "transcript": true,
+       "frames": true
+      },
+      "range": {
+       "focused": false,
+       "startSeconds": 0.0,
+       "endSeconds": 300.0
+      },
+      "transcript": {
+       "source": "whisperx",
+       "status": "available",
+       "segments": 11,
+       "segmentsInRange": 11,
+       "captions": null
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 96,
+       "duplicatesDropped": 0,
+       "afterDedup": 96,
+       "selected": 96,
+       "cues": 0
+      },
+      "whisperx": {
+       "model": "small",
+       "device": "cpu",
+       "computeType": "int8",
+       "batchSize": 8,
+       "language": "auto"
+      }
+     }
+    },
+    {
+     "wallSeconds": 0.107,
+     "cpuSeconds": 0.104,
+     "peakRssMB": 4.2,
+     "peakRssProgram": "Python",
+     "peakRssAtSeconds": 0.0,
+     "rssSamples": 1,
+     "loadBefore": 5.14,
+     "realTimeFactor": 0.00036,
+     "outputFrames": 96,
+     "reportBytes": 20277,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 61.8,
+      "ms": {
+       "metadataCaptions": null,
+       "mediaReuse": 32.2,
+       "download": null,
+       "probe": 22.7,
+       "frameExtraction": null,
+       "audioExtraction": null,
+       "transcription": null,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "reused",
+       "durationSeconds": 300.0
+      },
+      "reused": {
+       "media": true,
+       "transcript": true,
+       "frames": true
+      },
+      "range": {
+       "focused": false,
+       "startSeconds": 0.0,
+       "endSeconds": 300.0
+      },
+      "transcript": {
+       "source": "whisperx",
+       "status": "available",
+       "segments": 11,
+       "segmentsInRange": 11,
+       "captions": null
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 96,
+       "duplicatesDropped": 0,
+       "afterDedup": 96,
+       "selected": 96,
+       "cues": 0
+      },
+      "whisperx": {
+       "model": "small",
+       "device": "cpu",
+       "computeType": "int8",
+       "batchSize": 8,
+       "language": "auto"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "uncaptioned-motion-5-warm-focus-1min",
+   "visual": "motion",
+   "minutes": 5,
+   "tier": "whisperx",
+   "captions": false,
+   "detail": "balanced",
+   "kind": "youtube",
+   "start": "2:00",
+   "end": "3:00",
+   "warm": "full",
+   "sourceSeconds": 300,
+   "sourceBytes": 42495328,
+   "analysedSeconds": 60.0,
+   "runs": [
+    {
+     "wallSeconds": 0.794,
+     "cpuSeconds": 2.839,
+     "peakRssMB": 110.4,
+     "peakRssProgram": "ffmpeg",
+     "peakRssAtSeconds": 0.6,
+     "rssSamples": 2,
+     "loadBefore": 4.93,
+     "realTimeFactor": 0.01323,
+     "outputFrames": 21,
+     "reportBytes": 5758,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 735.4,
+      "ms": {
+       "metadataCaptions": null,
+       "mediaReuse": 5.1,
+       "download": null,
+       "probe": 26.0,
+       "frameExtraction": 700.4,
+       "audioExtraction": null,
+       "transcription": null,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "reused",
+       "durationSeconds": 300.0
+      },
+      "reused": {
+       "media": true,
+       "transcript": true,
+       "frames": false
+      },
+      "range": {
+       "focused": true,
+       "startSeconds": 120.0,
+       "endSeconds": 180.0
+      },
+      "transcript": {
+       "source": "whisperx",
+       "status": "available",
+       "segments": 11,
+       "segmentsInRange": 3,
+       "captions": null
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 21,
+       "duplicatesDropped": 0,
+       "afterDedup": 21,
+       "selected": 21,
+       "cues": 0
+      },
+      "whisperx": {
+       "model": "small",
+       "device": "cpu",
+       "computeType": "int8",
+       "batchSize": 8,
+       "language": "auto"
+      }
+     }
+    },
+    {
+     "wallSeconds": 0.872,
+     "cpuSeconds": 3.122,
+     "peakRssMB": 110.3,
+     "peakRssProgram": "ffmpeg",
+     "peakRssAtSeconds": 0.6,
+     "rssSamples": 2,
+     "loadBefore": 4.93,
+     "realTimeFactor": 0.01453,
+     "outputFrames": 21,
+     "reportBytes": 5758,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 823.2,
+      "ms": {
+       "metadataCaptions": null,
+       "mediaReuse": 4.3,
+       "download": null,
+       "probe": 26.1,
+       "frameExtraction": 788.3,
+       "audioExtraction": null,
+       "transcription": null,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "reused",
+       "durationSeconds": 300.0
+      },
+      "reused": {
+       "media": true,
+       "transcript": true,
+       "frames": false
+      },
+      "range": {
+       "focused": true,
+       "startSeconds": 120.0,
+       "endSeconds": 180.0
+      },
+      "transcript": {
+       "source": "whisperx",
+       "status": "available",
+       "segments": 11,
+       "segmentsInRange": 3,
+       "captions": null
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 21,
+       "duplicatesDropped": 0,
+       "afterDedup": 21,
+       "selected": 21,
+       "cues": 0
+      },
+      "whisperx": {
+       "model": "small",
+       "device": "cpu",
+       "computeType": "int8",
+       "batchSize": 8,
+       "language": "auto"
+      }
+     }
+    },
+    {
+     "wallSeconds": 0.945,
+     "cpuSeconds": 3.391,
+     "peakRssMB": 109.5,
+     "peakRssProgram": "ffmpeg",
+     "peakRssAtSeconds": 0.6,
+     "rssSamples": 2,
+     "loadBefore": 4.93,
+     "realTimeFactor": 0.01575,
+     "outputFrames": 21,
+     "reportBytes": 5758,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 892.0,
+      "ms": {
+       "metadataCaptions": null,
+       "mediaReuse": 4.6,
+       "download": null,
+       "probe": 27.3,
+       "frameExtraction": 855.3,
+       "audioExtraction": null,
+       "transcription": null,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "reused",
+       "durationSeconds": 300.0
+      },
+      "reused": {
+       "media": true,
+       "transcript": true,
+       "frames": false
+      },
+      "range": {
+       "focused": true,
+       "startSeconds": 120.0,
+       "endSeconds": 180.0
+      },
+      "transcript": {
+       "source": "whisperx",
+       "status": "available",
+       "segments": 11,
+       "segmentsInRange": 3,
+       "captions": null
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 21,
+       "duplicatesDropped": 0,
+       "afterDedup": 21,
+       "selected": 21,
+       "cues": 0
+      },
+      "whisperx": {
+       "model": "small",
+       "device": "cpu",
+       "computeType": "int8",
+       "batchSize": 8,
+       "language": "auto"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "captioned-motion-20",
+   "visual": "motion",
+   "minutes": 20,
+   "tier": "default",
+   "captions": true,
+   "detail": "balanced",
+   "kind": "youtube",
+   "start": null,
+   "end": null,
+   "warm": null,
+   "sourceSeconds": 1200,
+   "sourceBytes": 169881333,
+   "analysedSeconds": 1200,
+   "runs": [
+    {
+     "wallSeconds": 14.764,
+     "cpuSeconds": 60.94,
+     "peakRssMB": 119.7,
+     "peakRssProgram": "ffmpeg",
+     "peakRssAtSeconds": 14.5,
+     "rssSamples": 28,
+     "loadBefore": 5.36,
+     "realTimeFactor": 0.0123,
+     "outputFrames": 100,
+     "reportBytes": 38772,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 14721.6,
+      "ms": {
+       "metadataCaptions": 250.9,
+       "mediaReuse": null,
+       "download": 20.9,
+       "probe": 24.7,
+       "frameExtraction": 14416.0,
+       "audioExtraction": null,
+       "transcription": null,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "download",
+       "durationSeconds": 1200.072656
+      },
+      "reused": {
+       "media": false,
+       "transcript": false,
+       "frames": false
+      },
+      "range": {
+       "focused": false,
+       "startSeconds": 0.0,
+       "endSeconds": 1200.072656
+      },
+      "transcript": {
+       "source": "captions",
+       "status": "available",
+       "segments": 276,
+       "segmentsInRange": 276,
+       "captions": {
+        "language": "en",
+        "kind": "manual",
+        "provenance": "unknown"
+       }
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 384,
+       "duplicatesDropped": 0,
+       "afterDedup": 384,
+       "selected": 100,
+       "cues": 0
+      },
+      "whisperx": null
+     }
+    },
+    {
+     "wallSeconds": 15.719,
+     "cpuSeconds": 64.09,
+     "peakRssMB": 119.2,
+     "peakRssProgram": "ffmpeg",
+     "peakRssAtSeconds": 14.0,
+     "rssSamples": 30,
+     "loadBefore": 5.16,
+     "realTimeFactor": 0.0131,
+     "outputFrames": 100,
+     "reportBytes": 38772,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 15675.6,
+      "ms": {
+       "metadataCaptions": 222.4,
+       "mediaReuse": null,
+       "download": 20.7,
+       "probe": 22.6,
+       "frameExtraction": 15400.2,
+       "audioExtraction": null,
+       "transcription": null,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "download",
+       "durationSeconds": 1200.072656
+      },
+      "reused": {
+       "media": false,
+       "transcript": false,
+       "frames": false
+      },
+      "range": {
+       "focused": false,
+       "startSeconds": 0.0,
+       "endSeconds": 1200.072656
+      },
+      "transcript": {
+       "source": "captions",
+       "status": "available",
+       "segments": 276,
+       "segmentsInRange": 276,
+       "captions": {
+        "language": "en",
+        "kind": "manual",
+        "provenance": "unknown"
+       }
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 384,
+       "duplicatesDropped": 0,
+       "afterDedup": 384,
+       "selected": 100,
+       "cues": 0
+      },
+      "whisperx": null
+     }
+    },
+    {
+     "wallSeconds": 15.937,
+     "cpuSeconds": 64.738,
+     "peakRssMB": 119.0,
+     "peakRssProgram": "ffmpeg",
+     "peakRssAtSeconds": 15.7,
+     "rssSamples": 30,
+     "loadBefore": 5.72,
+     "realTimeFactor": 0.01328,
+     "outputFrames": 100,
+     "reportBytes": 38772,
+     "stages": {
+      "schemaVersion": 1,
+      "totalMs": 15892.2,
+      "ms": {
+       "metadataCaptions": 217.9,
+       "mediaReuse": null,
+       "download": 20.1,
+       "probe": 22.6,
+       "frameExtraction": 15622.3,
+       "audioExtraction": null,
+       "transcription": null,
+       "reportRendering": 0.1
+      },
+      "engine": "local",
+      "detail": "balanced",
+      "media": {
+       "source": "download",
+       "durationSeconds": 1200.072656
+      },
+      "reused": {
+       "media": false,
+       "transcript": false,
+       "frames": false
+      },
+      "range": {
+       "focused": false,
+       "startSeconds": 0.0,
+       "endSeconds": 1200.072656
+      },
+      "transcript": {
+       "source": "captions",
+       "status": "available",
+       "segments": 276,
+       "segmentsInRange": 276,
+       "captions": {
+        "language": "en",
+        "kind": "manual",
+        "provenance": "unknown"
+       }
+      },
+      "frames": {
+       "engine": "scene",
+       "fallback": false,
+       "candidates": 384,
+       "duplicatesDropped": 0,
+       "afterDedup": 384,
+       "selected": 100,
+       "cues": 0
+      },
+      "whisperx": null
+     }
+    }
+   ],
+   "note": "Old and new version alternated, one run each, after the other cases."
+  }
+ ]
+}

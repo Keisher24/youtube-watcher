@@ -49,7 +49,7 @@ test('Claude runs report stage timings, payload size and model usage', async t =
   const image = path.join(dataDir, 'evidence/job/frame.jpg');
   await fs.mkdir(path.dirname(image), {recursive: true});
   await fs.writeFile(image, Buffer.alloc(3000));
-  const report = `${job.report}\n- \`${image}\` (t=00:03, reason=selected)`;
+  const report = `${job.report}\n\n## Frames\n- \`${image}\` (t=00:03, reason=selected)`;
   let timing;
   const events = [
     {type: 'system', subtype: 'init'},

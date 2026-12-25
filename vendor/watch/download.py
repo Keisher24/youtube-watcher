@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
 
+from evidence import FINISHED, fingerprint, link_or_copy, load
 from runtime import configure_stdio, diagnostic, run_text
 
 VIDEO_EXTS = {'.mp4', '.mkv', '.webm', '.mov', '.m4v', '.avi', '.flv', '.wmv'}
@@ -148,7 +149,8 @@ def _read_metadata(path: Path) -> dict:
 
 def _summary(raw: dict, url: str) -> dict:
     return {'title': raw.get('title'), 'uploader': raw.get('uploader') or raw.get('channel'),
-            'duration': raw.get('duration'), 'description': raw.get('description'), 'url': raw.get('webpage_url') or url}
+            'duration': raw.get('duration'), 'description': raw.get('description'), 'url': raw.get('webpage_url') or url,
+            'live_status': raw.get('live_status')}
 
 
 def select_caption(info: dict, language: str = 'auto') -> dict | None:
@@ -238,7 +240,7 @@ def _finished_media(run: Path) -> Path:
 
 
 def reuse_youtube_media(url: str, video_id: str, sources: list[str], out_dir: Path, *, sub_lang: str) -> dict | None:
-    """Give the new run its own names for the full media and captions without copying bytes."""
+    """Give the new run its own names for the full media and captions, without copying bytes where possible."""
     for source in sources:
         root = Path(source).resolve()
         for previous in root.glob('watch-*/download/run-*'):
@@ -249,10 +251,13 @@ def reuse_youtube_media(url: str, video_id: str, sources: list[str], out_dir: Pa
                 info_path = previous / 'video.info.json'
                 raw = _read_metadata(info_path)
                 if (raw.get('id') != video_id or raw.get('extractor_key') != 'Youtube'
-                        or raw.get('live_status') not in ('not_live', 'was_live')
+                        or raw.get('live_status') not in FINISHED
                         or raw.get('vcodec') in (None, 'none')):
                     continue
                 media = _finished_media(previous)
+                recorded = ((load(previous.parent.parent) or {}).get('media') or {}).get('fingerprint')
+                if recorded and recorded != fingerprint(media):
+                    continue  # The file changed after it was saved.
                 track = select_caption(raw, sub_lang)
                 subtitle = previous / f"video.{track['key']}.vtt" if track else None
                 if (subtitle and (not subtitle.resolve().is_relative_to(previous.resolve())
@@ -260,16 +265,16 @@ def reuse_youtube_media(url: str, video_id: str, sources: list[str], out_dir: Pa
                     subtitle = None
                 run = _new_run(out_dir)
                 video = run / media.name
-                video.hardlink_to(media)
-                (run / 'video.info.json').hardlink_to(info_path)
+                link_or_copy(media, video)
+                link_or_copy(info_path, run / 'video.info.json')
                 if subtitle:
-                    (run / subtitle.name).hardlink_to(subtitle)
+                    link_or_copy(subtitle, run / subtitle.name)
                 (run / 'final-path.jsonl').write_text(json.dumps(str(video)) + '\n', encoding='utf-8')
                 return {'video_path': str(video), 'subtitle_path': str(run / subtitle.name) if subtitle else None,
                         'info': _summary(raw, url), 'downloaded': False,
                         'caption_track': track if subtitle else None, 'errors': []}
             except (OSError, SystemExit):
-                # The source may have been deleted, or this filesystem may not support hard links.
+                # The source may have been deleted, or the disk may be full.
                 if run:
                     shutil.rmtree(run, ignore_errors=True)
     return None

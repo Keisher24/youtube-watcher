@@ -35,6 +35,8 @@ the app's data directly.
 | An install destroys an existing skill | Separate confirmation, backup beside the new file, cleanup on failure | "replacing needs confirmation…", "a failed write…" |
 | A website calls the local API, including by DNS rebinding | Loopback listener, exact host and origin checks, random 256-bit token, JSON-only bodies (`src/server.mjs`) | `tests/security.test.mjs`: "every API method needs…" |
 | A path trick reads other files | Fixed static file list; frames are resolved and must be inside the run's evidence folder | "static files come from…", "the frame route serves only…"; `tests/synthesis.test.mjs`: "rejects evidence paths…" |
+| A title or caption imitates a frame entry to pick a file or stop the analysis | Frames come from a checked manifest, or for older runs only from the report's Frames section (`src/evidence.mjs`). Titles are written on one line without backticks | `tests/evidence.test.mjs`: "frames come from the manifest…", "a title cannot add lines…" |
+| Saved evidence is changed or damaged before it is reused | Frames must match their recorded SHA-256, and the video its size and sampled hash. Otherwise that part is made again (`vendor/watch/evidence.py`) | "damaged, missing or foreign…" |
 | A malformed native message reaches something else | The bridge accepts only `/api/` routes; the Mac shell accepts only its own main frame (`src/bridge.mjs`, `native/Watcher.swift`) | "the native bridge rejects…", "the Mac shell opens only…" (source check) |
 | Model output runs as HTML or script | `web/app.js` escapes text before formatting, links only `http(s)`, and never loads remote images from notes | "hostile Markdown cannot create…" (fixed payloads and 20,000 generated inputs) |
 | A link opens a dangerous scheme | Only `http`, `https` and `obsidian://open` leave the Mac app | "the Mac shell opens only…" (source check) |
@@ -52,8 +54,6 @@ the app's data directly.
   response headers, so escaping is its only barrier against script injection.
 - **Notes and exports keep the model's Markdown as written.** Obsidian and other readers may load remote images or HTML
   that this app would not.
-- **Forged frame lines.** Frame paths are read from a text report, so a crafted title or caption can add a false entry.
-  It cannot expose a file outside the evidence folder, but it can stop analysis of that video.
 - **Prompt injection can still change an answer.** The provider restrictions limit what it can do, not what it can say.
 - **Redaction works on known shapes.** An unfamiliar credential format can pass through.
 - **Provider flags depend on the installed CLI version.** The tests check the arguments that are sent, not how each CLI

@@ -34,7 +34,8 @@ VIDEO_ID = 'BENCHMARK01'
 
 
 def case(name, visual, minutes, *, tier='default', captions=True, detail='balanced', kind='youtube',
-         start=None, end=None, warm=False):
+         start=None, end=None, warm=None):
+    """warm: None for a first run, 'same' to repeat an earlier identical run, 'full' when that run covered the whole video."""
     return dict(id=name, visual=visual, minutes=minutes, tier=tier, captions=captions, detail=detail,
                 kind=kind, start=start, end=end, warm=warm)
 
@@ -46,7 +47,8 @@ CASES = [
     case('captioned-motion-20', 'motion', 20),
     case('captioned-static-60', 'static', 60),
     case('captioned-motion-60', 'motion', 60),
-    case('captioned-motion-20-warm', 'motion', 20, warm=True),
+    case('captioned-motion-20-warm', 'motion', 20, warm='same'),
+    case('captioned-motion-60-warm', 'motion', 60, warm='same'),
     case('captioned-static-5-focus-1min', 'static', 5, start='2:00', end='3:00'),
     case('captioned-motion-60-focus-5min', 'motion', 60, start='30:00', end='35:00'),
     case('captioned-static-60-efficient', 'static', 60, detail='efficient'),
@@ -54,6 +56,8 @@ CASES = [
     case('captioned-motion-60-transcript', 'motion', 60, detail='transcript'),
     case('captioned-short-form-1', 'vertical', 1, kind='short-form'),
     case('uncaptioned-motion-5', 'motion', 5, captions=False, tier='whisperx'),
+    case('uncaptioned-motion-5-warm', 'motion', 5, captions=False, tier='whisperx', warm='same'),
+    case('uncaptioned-motion-5-warm-focus-1min', 'motion', 5, captions=False, tier='whisperx', start='2:00', end='3:00', warm='full'),
     case('uncaptioned-static-5', 'static', 5, captions=False, tier='long-whisperx'),
     case('uncaptioned-motion-20', 'motion', 20, captions=False, tier='long-whisperx'),
     case('uncaptioned-motion-60', 'motion', 60, captions=False, tier='long-whisperx'),
@@ -208,9 +212,9 @@ def run_case(chosen, repeats):
         folder = Path(folder)
         env = prepare_standin(folder / 'bin', chosen, fixture)
         sources = []
-        if chosen['warm']:  # One unmeasured run supplies the saved download that warm runs reuse.
+        if chosen['warm']:  # One unmeasured run supplies the saved work that warm runs can reuse.
             sources = [folder / 'earlier']
-            run_once(chosen, env, sources[0])
+            run_once({**chosen, 'start': None, 'end': None} if chosen['warm'] == 'full' else chosen, env, sources[0])
         runs = []
         for index in range(repeats):
             out_dir = folder / f'out-{index}'
@@ -294,10 +298,26 @@ def render(document):
     return '\n'.join(lines)
 
 
+def compare(before, after):
+    """One row per case measured in both files. Nothing is estimated for a case missing from either."""
+    old = {entry['id']: entry for entry in before['cases']}
+    lines = ['| Case | Before s | After s | Reused | Frames before / after |', '|---|---|---|---|---|']
+    for entry in after['cases']:
+        earlier = old.get(entry['id'])
+        if not earlier:
+            continue
+        reused = sorted({name for run in entry['runs'] for name, used in run['stages'].get('reused', {}).items() if used})
+        kept = [' or '.join(sorted({str(run['outputFrames']) for run in case['runs']})) for case in (earlier, entry)]
+        lines.append(f"| `{entry['id']}` | {spread([r['wallSeconds'] for r in earlier['runs']], 2)} | "
+                     f"{spread([r['wallSeconds'] for r in entry['runs']], 2)} | {', '.join(reused) or 'nothing'} | {' / '.join(kept)} |")
+    return '\n'.join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--list', action='store_true', help='show the cases and exit')
     parser.add_argument('--render', metavar='JSON', help='print the Markdown table for saved results and exit')
+    parser.add_argument('--compare', nargs=2, metavar=('BEFORE', 'AFTER'), help='print a before and after table and exit')
     parser.add_argument('--cases', help='comma-separated case ids (default: every ffmpeg-only case)')
     parser.add_argument('--repeats', type=int, default=3)
     parser.add_argument('--out', default=str(WORK / 'pipeline.json'))
@@ -312,6 +332,9 @@ def main():
         return
     if args.render:
         print(render(json.loads(Path(args.render).read_text(encoding='utf-8'))))
+        return
+    if args.compare:
+        print(compare(*(json.loads(Path(path).read_text(encoding='utf-8')) for path in args.compare)))
         return
     allowed = {'default'} | ({'whisperx'} if args.whisperx else set()) | ({'long-whisperx'} if args.allow_long_transcription else set())
     wanted = args.cases.split(',') if args.cases else [chosen['id'] for chosen in CASES if chosen['tier'] in allowed]

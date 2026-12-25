@@ -43,6 +43,7 @@ Allow about 1.5 GB of initial downloads, at least 3 GB free disk, and 8 GB RAM. 
 - Summary, Teach me, Podcast notes, Trading analysis, and Build a playbook, individually or combined.
 - Four editable reusable prompts, any combination, plus custom instructions.
 - Optional model selection and focus start/end times.
+- Repeat runs of the same YouTube video reuse the saved download, transcript and frames when the settings still match.
 - Persistent run queue, cancellation, personal history, search, and saved prompt snapshots.
 - Generated output, source frames, raw evidence, copy, Markdown export, and setup reuse.
 - Native Mac window, clipboard, menus, and Save dialog; no localhost server is needed by the Mac app.

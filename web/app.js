@@ -152,8 +152,10 @@ function timingsOf(r) {
     typeof t.cliMs === 'number' && `${LABEL[t.provider] || 'AI'} total: ${seconds(t.cliMs)}`
   ].filter(Boolean);
   if (!parts.length) return '';
-  const stage = t.stages?.ms || {};
+  const stage = t.stages?.ms || {}, reused = t.stages?.reused || {};
+  const saved = [['media', 'download'], ['transcript', 'transcript'], ['frames', 'frames']].filter(([key]) => reused[key]).map(([, label]) => label);
   const details = [
+    saved.length && `Reused from an earlier run: ${saved.join(', ')}`,
     ...[['metadataCaptions', 'Captions'], ['download', 'Download'], ['frameExtraction', 'Frames'], ['transcription', 'Transcription']]
       .map(([key, label]) => typeof stage[key] === 'number' && `${label}: ${seconds(stage[key])}`),
     typeof t.frames === 'number' && `${t.frames} frames${t.imageBytes ? ` (${sizeOf(t.imageBytes)})` : ''}`,
@@ -556,7 +558,8 @@ async function openRun(id) {
     $('.scroll').scrollTop = 0;
   } catch (e) { toast(e.message); }
 }
-const frameList = r => [...(r.report || '').matchAll(/- `([^`]+\.(?:jpg|png))` \(t=([^,)]+)/g)];
+// The server decides which images belong to a run. Text from the video is never searched for file paths.
+const frameList = r => r.frames || [];
 function canRerun(r) { return !PENDING.includes(r.status) && r.engine === 'local' && r.report && (r.evidenceReady || r.status === 'completed' || r.stage === 'Processing stopped.'); }
 const canResume = r => ['interrupted', 'failed', 'cancelled'].includes(r.status);
 const storageNotices = () => [state.storage?.error, ...(state.storage?.notices || [])].filter(Boolean).map(text => `<div class="notice warn stack" role="status">${esc(text)}</div>`).join('');
@@ -733,7 +736,7 @@ async function exportRun() {
 function renderResultBody() {
   const r = state.run, body = $('#resultBody');
   if (state.tab === 'frames') {
-    body.innerHTML = `<div class="frames">${frameList(r).map((f, i) => `<figure><img src="/api/runs/${r.id}/frame?index=${i}&token=${esc(token)}" alt="Frame at ${esc(f[2])}" loading="lazy"><figcaption>${esc(f[2])}</figcaption></figure>`).join('')}</div>`;
+    body.innerHTML = `<div class="frames">${frameList(r).map((f, i) => `<figure><img src="/api/runs/${r.id}/frame?index=${i}&token=${esc(token)}" alt="Frame at ${esc(f.time)}" loading="lazy"><figcaption>${esc(f.time)}</figcaption></figure>`).join('')}</div>`;
     return;
   }
   const text = r.content || r.report;
@@ -797,7 +800,7 @@ function markdown(source, url, run) {
       flushAll();
       const index = Number(image[1]) - 1;
       const frame = frames[index];
-      if (frame) html += `<img class="note-frame" loading="lazy" src="/api/runs/${run.id}/frame?index=${index}&token=${esc(token)}" alt="Video frame at ${esc(frame[2])}">`;
+      if (frame) html += `<img class="note-frame" loading="lazy" src="/api/runs/${run.id}/frame?index=${index}&token=${esc(token)}" alt="Video frame at ${esc(frame.time)}">`;
       i++;
       continue;
     }

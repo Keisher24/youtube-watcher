@@ -8,6 +8,7 @@ import re
 import tempfile
 from pathlib import Path
 
+WHISPERX_VERSION = '3.8.6'  # Installed by setup.py. Saved transcripts from another version are not reused.
 CONFIG_DIR = Path.home() / '.config' / 'watch'
 CONFIG_FILE = CONFIG_DIR / '.env'
 DEFAULT_DETAIL = 'balanced'

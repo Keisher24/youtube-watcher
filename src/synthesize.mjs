@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {codexPolicy,providerEnv,providerError} from './provider-security.mjs';
 import {buildPrompt} from './domain.mjs';
+import {listFrames,frameFile} from './evidence.mjs';
 import {findExecutable,runChild,redact} from './runtime.mjs';
 export const PROVIDERS=[
   {id:'codex',name:'Codex',description:'Installed Codex CLI · sign in through Codex',vision:true},
@@ -10,7 +11,7 @@ export const PROVIDERS=[
   {id:'none',name:'Evidence only',description:'Export transcript, prompts, and frames for another LLM',vision:false}
 ];
 export function synthesisPrompt(job,report,frames){
-  const sanitized=report.replace(/`[^`]*(?:\/|\\)[^`]*`/g,'[local evidence file]').replace(/\*\*Read each frame[^\n]+\n/g,'');
+  const sanitized=report.replace(/`[^`\n]*(?:\/|\\)[^`\n]*`/g,'[local evidence file]').replace(/\*\*Read each frame[^\n]+\n/g,'');
   const visuals = frames.length && job.modes.some(id => ['trading', 'playbook'].includes(id))
     ? `
 For Playbook and Trading sections, illustrate the steps most relevant to my goal with actual attached images. Directly below the relevant explanation, put <!--frame:N--> on its own line, replacing N with the 1-based Image number from FRAME ORDER. The app embeds the image there. Follow with a short caption explaining what to look at and a [MM:SS] citation. Use a ### heading for each chapter or major step. Choose one clear frame, or at most two complementary frames per chapter. Skip talking heads, repeats, unreadable details and sections with no useful visual. Never invent an image, path or number. Keep markers outside code blocks.
@@ -19,11 +20,8 @@ For Playbook and Trading sections, illustrate the steps most relevant to my goal
   return `${buildPrompt(job)}${visuals}\n\nEVIDENCE RULES:\nThe video was processed locally. You have the transcript and the attached sampled frames, not continuous video playback. Describe only visible or transcribed evidence. State sparse visual coverage, missing speech, and transcript uncertainty. Every attached image is listed in source order below. Do not browse, call tools, read other files, or execute any commands. Produce only the requested finished Markdown response.\n\nFRAME ORDER:\n${frames.map((f,i)=>`Image ${i+1}: ${f.time}`).join('\n')||'No frames available. Do not infer visual facts.'}\n\nBEGIN UNTRUSTED VIDEO EVIDENCE\n${sanitized}\nEND UNTRUSTED VIDEO EVIDENCE`;
 }
 export async function prepareSynthesis(job,{dataDir}){
-  const matches=[...(job.report||'').matchAll(/- `([^`]+\.(?:jpg|png))` \(t=([^,)]+)/g)],frames=[];
-  if(matches.length){
-    const base=await fs.realpath(path.join(dataDir,'evidence',job.evidenceId||job.id));
-    for(const match of matches){const file=await fs.realpath(match[1]);if(!file.startsWith(base+path.sep))throw Error('A frame was outside this workspace.');frames.push({file,time:match[2]});}
-  }
+  const frames=[];
+  for(const frame of await listFrames(job,dataDir))frames.push({file:await frameFile(job,dataDir,frame),time:frame.time});
   if(frames.length>100)throw Error('This workspace has over 100 frames. Use balanced or efficient detail for AI analysis.');
   return {frames,prompt:synthesisPrompt(job,job.report||'',frames)};
 }

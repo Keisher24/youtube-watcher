@@ -35,7 +35,7 @@ test('regeneration switches providers, preserves both answers, and shares frames
     await fs.mkdir(dir,{recursive:true});
     const frame=path.join(dir,'frame.jpg');
     await fs.writeFile(frame,'fixture-image');
-    return {code:0,report:`## Transcript\nTest transcript.\n- \`${frame}\` (t=00:02)`};
+    return {code:0,report:`## Frames\n- \`${frame}\` (t=00:02)\n\n## Transcript\nTest transcript.`};
   },synthesize:async job=>{
     const {frames}=await prepareSynthesis(job,{dataDir});
     assert.equal(await fs.readFile(frames[0].file,'utf8'),'fixture-image');
@@ -153,7 +153,7 @@ test('the frame route serves only files inside its own evidence folder', {skip: 
     await fs.symlink(secret, path.join(dir, 'link.jpg'));
     const files = [path.join(dir, 'real.jpg'), secret, path.join(dir, 'link.jpg'),
       `${dir}/../${path.basename(sibling)}/a.jpg`, path.join(sibling, 'a.jpg'), path.join(dir, 'gone.jpg')];
-    return {code: 0, report: files.map(file => `- \`${file}\` (t=00:01)`).join('\n')};
+    return {code: 0, report: ['## Frames', ...files.map(file => `- \`${file}\` (t=00:01)`)].join('\n')};
   }});
   dataDir = fixtureApp.dataDir;
   const {app} = fixtureApp;
@@ -241,7 +241,7 @@ function assertSafe(html, source) {
 
 test('hostile Markdown cannot create scripts, handlers, unsafe links or remote images', async () => {
   const markdown = await loadRenderer();
-  const run = {id: 'run-id', report: '- `/x/a.jpg` (t=00:01"><img src=x onerror=alert(1)>)'};
+  const run = {id: 'run-id', frames: [{time: '00:01"><img src=x onerror=alert(1)>'}]};
   const url = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
   const payloads = [
     '<script>alert(1)</script>', '<img src=x onerror=alert(1)>', '# <svg onload=alert(1)>', '> <iframe src=//evil.test>',

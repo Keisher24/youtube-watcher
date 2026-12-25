@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {synthesize as synthesizeProvider,PROVIDERS} from './synthesize.mjs';
 import {probeProvider} from './provider-security.mjs';
+import {frameFile,isManifestPath,listFrames,readManifest} from './evidence.mjs';
 import {openStore,describeStorageError,StorageError} from './storage.mjs';
 import {findExecutable,runtimeEnv,redact,runChild} from './runtime.mjs';
 import {SkillInstallError,installSkill,previewSkill} from './skill-install.mjs';
@@ -91,6 +92,11 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
   async function full(job){
     const now={...job},{damaged,...text}=await store.payload(job.id,name=>now[name]===undefined);
     return {...text,...now,...(damaged.length?{damaged}:{})};
+  }
+  // What the interface shows for one run. `frames` lists the times; images are requested by position.
+  async function detail(job){
+    const view=await full(job);
+    return {...view,frames:(await listFrames(view,dataDir)).map(({time})=>({time}))};
   }
   async function fillTitle(job){
     if(job.kind==='short-form'||job.title||!findTitle)return;
@@ -277,7 +283,7 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
     const reuse=['analyze','export'].includes(job.phase)&&Boolean(job.report);
     if(!reuse){
       if(job.evidenceId)throw Error('The saved transcript for this video is missing or damaged. Start a new run instead.');
-      job.phase='evidence';delete job.content;
+      job.phase='evidence';delete job.content;delete job.manifest;
     }
     job.stage=reuse?'Reusing saved transcript and frames…':job.engine==='gemini'?'Watching with Gemini…':'Extracting local video evidence…';
     // Stage timings for this run, so slow steps can be found. Kept with the job in history.
@@ -290,7 +296,9 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
     job.timings.evidenceMs=Math.round(performance.now()-started);
     if(result.stages)job.timings.stages=result.stages;
     job.report=result.report||'';
-    const meta=reportMetadata(job.report);if(meta.title){job.title=meta.title;job.channel=meta.channel||job.channel;}
+    if(isManifestPath(result.manifest))job.manifest=result.manifest;
+    const source=(await readManifest(job,dataDir))?.source;
+    const meta=source?.title?{title:source.title,channel:source.uploader}:reportMetadata(job.report);if(meta.title){job.title=meta.title;job.channel=meta.channel||job.channel;}
     if(result.code!==0){
       job.status='failed';job.phase='queued';job.stage='The video engine could not finish.';
       job.error=job.report.split('## Unavailable evidence').at(-1).trim().slice(0,3000)||'No usable evidence was returned.';
@@ -385,15 +393,15 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
             if(!destination.folders.includes(run.output.folder))return json(400,{error:'Choose an available folder in your Obsidian vault.'});
           }
           const problem=await preflight(run);if(problem)return json(problem.status,{error:problem.error});
-          const job={...run,id:randomUUID(),createdAt:new Date().toISOString(),status:'queued',phase:'queued',stage:'Waiting in queue',title:null,channel:null};await enqueue(job);void fillTitle(job);return json(201,await full(job));
+          const job={...run,id:randomUUID(),createdAt:new Date().toISOString(),status:'queued',phase:'queued',stage:'Waiting in queue',title:null,channel:null};await enqueue(job);void fillTitle(job);return json(201,await detail(job));
         }
         const match=url.pathname.match(/^\/api\/runs\/([a-f0-9-]+)(?:\/(cancel|export|frame|regenerate|resume|obsidian|skill))?$/);
         if(match){const job=jobs.get(match[1]);if(!job||removing.has(job.id))return json(404,{error:'Run not found.'});
-          if(req.method==='GET'&&!match[2]){const view=await full(job),skill=extractSkill(view.content);return json(200,{...view,skill:skill&&{name:skill.name,description:skill.description}});}
+          if(req.method==='GET'&&!match[2]){const view=await detail(job),skill=extractSkill(view.content);return json(200,{...view,skill:skill&&{name:skill.name,description:skill.description}});}
           if(req.method==='POST'&&match[2]==='obsidian'){
             const view=await full(job);
             if(job.status!=='completed'||!view.content||(job.engine==='local'&&!['codex','claude'].includes(job.analysis)))return json(409,{error:'Only finished AI outputs can be saved to Obsidian.'});
-            try{job.note=await saveNote(view, body.folder);delete job.noteError;await persist(job);return json(200,await full(job));}catch(e){return json(400,{error:e.message});}
+            try{job.note=await saveNote(view, body.folder);delete job.noteError;await persist(job);return json(200,await detail(job));}catch(e){return json(400,{error:e.message});}
           }
           // GET shows the exact skill and destination. POST installs it only with the sha256 from that preview.
           if (match[2] === 'skill' && ['GET', 'POST'].includes(req.method)) {
@@ -422,10 +430,10 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
             if(unavailable)return json(400,{error:unavailable});
             if(!jobs.has(job.id)||removing.has(job.id))return json(404,{error:'The original workspace was deleted.'});
             const blocked=queueError();if(blocked)return json(409,{error:blocked});
-            const next={...run,id:randomUUID(),evidenceId:job.evidenceId||job.id,evidenceReady:true,
+            const next={...run,id:randomUUID(),evidenceId:job.evidenceId||job.id,...(job.manifest?{manifest:job.manifest}:{}),evidenceReady:true,
               phase:'analyze',report,title:job.title,channel:job.channel,createdAt:new Date().toISOString(),status:'queued',stage:'Waiting to analyze saved evidence'};
             await enqueue(next);
-            return json(201,await full(next));
+            return json(201,await detail(next));
           }
           if(req.method==='POST'&&match[2]==='resume'){
             const resumable=()=>['interrupted','failed','cancelled'].includes(job.status)&&jobs.has(job.id)&&!removing.has(job.id);
@@ -435,10 +443,10 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
             if(problem)return json(problem.status,{error:problem.error});
             if(!resumable())return json(409,{error:'This run has already been resumed or deleted.'});
             job.status='queued';job.stage='Waiting in queue';job.queuedAt=new Date().toISOString();delete job.error;delete job.finishedAt;
-            await persist(job);void pump();return json(202,await full(job));
+            await persist(job);void pump();return json(202,await detail(job));
           }
           if(req.method==='POST'&&match[2]==='cancel'){
-            if(['queued','running'].includes(job.status)){if(active?.id===job.id){job.stage='Stopping processing…';active.stop??='cancel';active.controller.abort();}else{job.status='cancelled';job.stage='Cancelled by you.';job.finishedAt=new Date().toISOString();}await persist(job);}return json(200,await full(job));
+            if(['queued','running'].includes(job.status)){if(active?.id===job.id){job.stage='Stopping processing…';active.stop??='cancel';active.controller.abort();}else{job.status='cancelled';job.stage='Cancelled by you.';job.finishedAt=new Date().toISOString();}await persist(job);}return json(200,await detail(job));
           }
           if(req.method==='DELETE'&&!match[2]){
             if(['queued','running'].includes(job.status))return json(409,{error:'Cancel this run before deleting it.'});
@@ -460,10 +468,10 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
             res.writeHead(200,{'Content-Type':'text/markdown; charset=utf-8','Content-Disposition':`attachment; filename="${noteName(job.title||job.videoId).replace(/[^\x20-\x7e]/g,'_')}.md"`});return res.end(text);
           }
           if(req.method==='GET'&&match[2]==='frame'){
-            const n=Number(url.searchParams.get('index'));const frames=[...((await full(job)).report||'').matchAll(/- `([^`]+\.(?:jpg|png))` \(t=([^,)]+)/g)];
+            const n=Number(url.searchParams.get('index')),view=await full(job),frames=await listFrames(view,dataDir);
             if(!Number.isInteger(n)||n<0||n>=frames.length)return json(404,{error:'Frame not found.'});
-            let frame,base;try{frame=await fs.realpath(frames[n][1]);base=await fs.realpath(path.join(dataDir,'evidence',job.evidenceId||job.id));}catch{return json(404,{error:'Frame not found.'});}
-            if(!frame.startsWith(base+path.sep))return json(403,{error:'Frame is outside this run.'});
+            let frame;try{frame=await frameFile(view,dataDir,frames[n]);}
+            catch(error){return error.code==='OUTSIDE'?json(403,{error:'Frame is outside this run.'}):json(404,{error:'Frame not found.'});}
             res.writeHead(200,{'Content-Type':frame.endsWith('.png')?'image/png':'image/jpeg','Cache-Control':'private, max-age=3600'});return res.end(await fs.readFile(frame));
           }
         }
