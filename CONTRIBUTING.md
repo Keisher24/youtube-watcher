@@ -7,7 +7,7 @@ Contributions are welcome. The upstream repository is maintained by @Keisher24, 
 1. Fork this repository into your own GitHub account.
 2. Create a feature branch in your fork.
 3. Make a focused change. Run `npm test` and, for native Mac changes, `npm run build:mac`.
-4. Open a pull request targeting `Keisher24/yt-watcher:main`.
+4. Open a pull request targeting `Keisher24/youtube-watcher:main`.
 5. Explain the behavior change and how you tested it. Wait for @Keisher24 to review and accept it.
 
 The CODEOWNERS file assigns all repository files, including workflows and ownership configuration, to @Keisher24. The main branch requires a pull request and code-owner approval for contributor changes. New changes dismiss previous approvals. Only the repository owner currently has administrative access.

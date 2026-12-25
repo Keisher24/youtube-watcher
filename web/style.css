@@ -97,6 +97,8 @@ nav + .sidebar-label { margin-top: 28px; }
 #toggleNav { width: 40px; height: 40px; border: 0; border-radius: var(--control); display: grid; place-items: center; color: inherit; background: none; }
 #toggleNav:hover { background: var(--surface-2); color: var(--ink); }
 #localStatus { margin-left: auto; min-height: 36px; padding: 0 14px; display: flex; align-items: center; gap: 8px; border-radius: var(--pill); background: var(--surface-2); color: var(--ink-2); }
+#demoNote { flex: none; margin: 0 28px 12px; padding: 8px 18px; }
+#demoNote[hidden] { display: none; }
 #connection { margin-left: auto; }
 #connection[hidden] { display: none; }
 #connection:not([hidden]) + #localStatus { margin-left: 0; }

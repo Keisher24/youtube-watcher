@@ -42,7 +42,7 @@ async function detectVault(home){
   }catch{return '';}
 }
 function validFolder(folder){return typeof folder==='string'&&folder.trim()&&folder.length<=200&&!path.isAbsolute(folder)&&!folder.split(/[\\/]/).some(part=>!part||part==='..'||part.startsWith('.'));}
-export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(ROOT,'.data'),python=process.env.YT_WATCHER_PYTHON||null,runProcess,synthesize=synthesizeProvider,getStatus,setupProcess,lookupTitle,homeDir=os.homedir(),storage={}}={}) {
+export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(ROOT,'.data'),python=process.env.YT_WATCHER_PYTHON||null,runProcess,synthesize=synthesizeProvider,getStatus,setupProcess,lookupTitle,homeDir=os.homedir(),storage={},demo=null}={}) {
   python=python||await findExecutable(process.platform==='win32'?'python':'python3')||'python3';
   // Throws when the data folder is unusable. Starting with an empty history instead would risk losing the real one.
   const store=await openStore(dataDir,storage);
@@ -227,6 +227,7 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
   const readStatus=getStatus||(()=>startPython(['status']));
   const installLocal=setupProcess||((ctx)=>startPython(['setup'],ctx));
   async function providerStatus(){
+    if(demo)return PROVIDERS.map(p=>({...p,available:true,connection:'connected'}));
     return Promise.all(PROVIDERS.map(async p=>p.id==='none'?{...p,available:true}:{...p,...await probeProvider(p.id)}));
   }
   async function connectionError(analysis) {
@@ -421,7 +422,7 @@ export async function createApp({dataDir=process.env.YT_WATCHER_DATA||path.join(
         }
         if(req.method==='GET'&&url.pathname==='/api/bootstrap'){
           let status;try{status=await readStatus();}catch(e){status={error:e.message,geminiReady:false,tools:{}};}
-          return json(200,{modes:MODES,prompts:settings.prompts,defaultEngine:settings.defaultEngine,defaultAnalysis:settings.defaultAnalysis,obsidian:await obsidianStatus(),providers:await providerStatus(),setup:setupSnapshot(),status,storage:{notices:store.notices,error:storageError},runs:libraryRuns()});
+          return json(200,{...(demo?{demo}:{}),modes:MODES,prompts:settings.prompts,defaultEngine:settings.defaultEngine,defaultAnalysis:settings.defaultAnalysis,obsidian:await obsidianStatus(),providers:await providerStatus(),setup:setupSnapshot(),status,storage:{notices:store.notices,error:storageError},runs:libraryRuns()});
         }
         if(req.method==='GET'&&url.pathname==='/api/setup'){
           let status;try{status=await readStatus();}catch(e){status={error:redact(e.message),local:{ready:false,whisperxReady:false,missingTools:[]}};}
