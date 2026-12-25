@@ -24,28 +24,10 @@ export async function evidenceSummary(job, dataDir) {
   };
 }
 
-/** Automatic captions scroll, so each line repeats the end of the one before. Show every word once. */
-export function withoutRepeats(lines) {
-  const kept = [];
-  let tail = [], end = -1;
-  for (const line of lines) {
-    const words = line.text.split(/\s+/).filter(Boolean);
-    let same = line.start <= end + 1 ? Math.min(tail.length, words.length) : 0;
-    while (same && !words.slice(0, same).every((word, i) => word === tail[tail.length - same + i])) same--;
-    // One matching word in separate lines is more likely real speech, such as "no, no".
-    if (same === 1 && line.start >= end) same = 0;
-    if (same < words.length) kept.push({...line, text: words.slice(same).join(' ')});
-    else if (kept.length) kept[kept.length - 1] = {...kept.at(-1), end: Math.max(kept.at(-1).end, line.end)};
-    tail = [...tail, ...words.slice(same)].slice(-60);
-    end = Math.max(end, line.end);
-  }
-  return kept;
-}
-
 /** The transcript lines and the closest frame for one cited time or range. */
 export async function sourceAt(job, dataDir, {at, to = at}) {
   const speech = speechOf(await readManifest(job, dataDir), job.report);
-  const lines = withoutRepeats(speech.filter(s => s.end >= at - AROUND && s.start <= to + AROUND));
+  const lines = speech.filter(s => s.end >= at - AROUND && s.start <= to + AROUND);
   let frame = null;
   for (const [index, item] of (await listFrames(job, dataDir)).entries()) {
     if (!item.path) continue;

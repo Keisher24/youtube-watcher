@@ -234,7 +234,7 @@ def main(*, media_sources=(), video_id=None, stages=None, result=None) -> int:
                     all_segments = parse_vtt(dl["subtitle_path"])
                 track_available = bool(all_segments)
                 track = dl.get("caption_track") or {}
-                transcript_settings = {"kind": "captions", "subLang": sub_lang}
+                transcript_settings = evidence.caption_settings(sub_lang)
                 transcript_source = (f"captions ({track.get('language', 'unknown')}, "
                                      f"{track.get('kind', 'unknown')}, {track.get('provenance', 'unknown')})")
             except (OSError, ValueError) as exc:

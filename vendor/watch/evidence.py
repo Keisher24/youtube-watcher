@@ -25,9 +25,15 @@ SCHEMA_VERSION = 1
 PIPELINE_VERSION = 1
 MANIFEST = 'manifest.json'
 MAX_BYTES = 64_000_000
+# Raise CAPTIONS_VERSION instead when only the reading of captions changes, so frames and WhisperX text stay reusable.
+CAPTIONS_VERSION = 2  # 2: lines of scrolling captions are kept once.
 FINISHED = ('not_live', 'was_live')
 _FRAME_PATH = re.compile(r'frames/[A-Za-z0-9_-]+\.(?:jpg|png)')
 _SAMPLE = 1 << 20
+
+
+def caption_settings(sub_lang: str) -> dict:
+    return {'kind': 'captions', 'subLang': sub_lang, 'version': CAPTIONS_VERSION}
 
 
 def one_line(value: object, limit: int = 300) -> str | None:
@@ -140,7 +146,7 @@ def saved_runs(sources, video_id: str) -> list[tuple[Path, dict]]:
 
 def find_transcript(saved, *, sub_lang: str, whisperx: dict | None) -> tuple[dict, dict] | None:
     """The full transcript and its source from an earlier run with the same settings. Captions come first."""
-    wanted = [{'kind': 'captions', 'subLang': sub_lang}]
+    wanted = [caption_settings(sub_lang)]
     if whisperx:
         wanted.append({'kind': 'whisperx', **whisperx})
     for settings in wanted:
