@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {createApp} from '../src/server.mjs';
-import {checkCitations, clock, questionPrompt, secondsOf, selectEvidence, speechOf, terms, TEXT_BUDGET, untrusted} from '../src/ask.mjs';
+import {checkCitations, clock, questionPrompt, readableReport, secondsOf, selectEvidence, speechOf, terms, TEXT_BUDGET, untrusted} from '../src/ask.mjs';
 import {fitFrames, prepareQuestion, prepareSynthesis} from '../src/synthesize.mjs';
 import {prepareNoteImages} from '../src/note-images.mjs';
 import {linkTimestamps} from '../src/domain.mjs';
@@ -16,6 +16,31 @@ async function tempDir(t) {
   return dir;
 }
 const framesEvery = (count, step) => Array.from({length: count}, (_, i) => ({time: clock(i * step)}));
+
+// --- transcripts saved while automatic captions were stored as they scrolled ---
+
+test('a saved transcript that repeats every line is sent once, and the rest of the report is unchanged', () => {
+  const said = ['we start with', 'a small test', 'and then', 'give you up', 'give you up', 'let you down'];
+  const stamp = i => `[00:${String(i * 2).padStart(2, '0')}]`;
+  const scrolled = said.flatMap((line, i) => [`${stamp(i)} ${i ? `${said[i - 1]} ` : ''}${line}`, `${stamp(i)} ${line}`]);
+  const report = ['# watch', '## Transcript', '_Source: captions._', '', '```', ...scrolled, '```', '', '## Frames', '- `[00:01] a frame`', '[00:02] we start with'].join('\n');
+  const clean = ['# watch', '## Transcript', '_Source: captions._', '', '```', ...said.map((line, i) => `${stamp(i)} ${line}`), '```', '', '## Frames', '- `[00:01] a frame`', '[00:02] we start with'].join('\n');
+  assert.equal(readableReport(report), clean);
+  assert.equal(readableReport(clean), clean, 'nothing left to remove');
+  assert.deepEqual(speechOf(null, report.split('## Frames')[0]).map(s => s.text), said);
+  const segments = scrolled.map((line, i) => ({start: Math.floor(i / 2) * 2, end: Math.floor(i / 2) * 2 + 2, text: line.slice(8)}));
+  assert.deepEqual(speechOf({transcript: {segments}}).map(s => s.text), said);
+});
+
+test('a transcript with ordinary repetition is not changed', () => {
+  for (const said of [['No way', 'No way', 'I told you', 'I told you so', 'Stop'], ['Yes'], []]) {
+    const segments = said.map((text, i) => ({start: i, end: i + 1, text}));
+    assert.deepEqual(speechOf({transcript: {segments}}), segments);
+    const report = `## Transcript\n${said.map((text, i) => `[00:0${i}] ${text}`).join('\n')}`;
+    assert.equal(readableReport(report), report);
+  }
+  assert.equal(readableReport('No transcript here'), 'No transcript here');
+});
 
 // --- choosing evidence ---
 

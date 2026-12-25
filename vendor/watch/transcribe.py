@@ -13,6 +13,7 @@ from runtime import configure_stdio
 TIME = r'(?:[0-9]{2,}:)?[0-5][0-9]:[0-5][0-9][.,][0-9]{3}'
 TIMING_RE = re.compile(rf'^\s*({TIME})\s+-->\s+({TIME})(?:\s+.*)?$')
 TAG_RE = re.compile(r'<[^>]*>')
+WORD_TIME_RE = re.compile(rf'<{TIME}>')
 
 
 class Segments(list):
@@ -74,10 +75,34 @@ def parse_vtt(path: str) -> list[dict]:
                 break
             payload.append(lines[i])
             i += 1
-        text = ' '.join(html.unescape(TAG_RE.sub('', part)).strip() for part in payload).strip()
+        shown = [(html.unescape(TAG_RE.sub('', part)).strip(), bool(WORD_TIME_RE.search(part))) for part in payload]
+        text = ' '.join(line for line, _ in shown).strip()
         if text and end >= start:
-            segments.append({'start': start, 'end': end, 'text': text, '_display': display})
+            segments.append({'start': start, 'end': end, 'text': text, '_display': display,
+                             '_lines': [(line, timed) for line, timed in shown if line]})
+    if any(timed for segment in segments for _, timed in segment['_lines']):
+        segments = _without_scrolled_lines(segments)
     return [{k: s[k] for k in ('start', 'end', 'text')} for s in _dedupe(segments)]
+
+
+def _without_scrolled_lines(segments: list[dict]) -> list[dict]:
+    """Keep each line of scrolling captions once, when it first appears.
+
+    Automatic captions show the previous line above the new one, and once more alone in between, so the plain text
+    holds every line about three times. New words carry a time of their own. A line that is only scrolling up does not,
+    and it equals a line from the cue before. Both must hold, so speech that really repeats is kept.
+    """
+    out, previous = [], []
+    for segment in segments:
+        lines = [line for line, _ in segment['_lines']]
+        settled = next((i for i, (_, timed) in enumerate(segment['_lines']) if timed), len(lines))
+        scrolled = next((n for n in range(min(settled, len(previous)), 0, -1) if previous[-n:] == lines[:n]), 0)
+        previous = lines
+        if scrolled < len(lines):
+            out.append({**segment, 'text': ' '.join(lines[scrolled:])})
+        elif out:
+            out[-1]['end'] = max(out[-1]['end'], segment['end'])
+    return out
 
 
 def _dedupe(segments: list[dict]) -> list[dict]:

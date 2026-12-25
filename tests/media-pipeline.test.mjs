@@ -72,6 +72,33 @@ assert parse('\ufeffWEBVTT\n\nNOTE 00:00:01.000 --> 00:00:02.000\nprivate\n\nSTY
 assert parse('') == [] and parse('not captions at all') == []
 `));
 
+test('scrolling captions keep each line once, and speech that really repeats stays', () => runPython(String.raw`
+import sys, tempfile
+from pathlib import Path
+sys.path.insert(0, 'vendor/watch')
+from transcribe import parse_vtt
+
+def parse(*cues):
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder, 'a.vtt')
+        path.write_text('WEBVTT\n\n' + '\n\n'.join(f'00:{a:06.3f} --> 00:{b:06.3f}\n{text}' for a, b, text in cues), encoding='utf-8')
+        return [(s['start'], s['text']) for s in parse_vtt(str(path))]
+
+def new(line):
+    first, *rest = line.split(' ')
+    return first + ''.join(f'<00:00:01.000><c> {word}</c>' for word in rest)
+
+# The layout of YouTube's automatic captions: old line above new line, then the finished line alone for 10 ms.
+assert parse((0, 2, ' \n' + new('we start small')), (2, 2.01, 'we start small\n '), (2.01, 4, 'we start small\n' + new('and then scale')),
+             (4, 4.01, 'and then scale\n '), (4.01, 6, 'and then scale\nOkay.'), (6, 6.01, 'Okay.\n '), (6.01, 8, 'Okay.\n' + new('next one'))) == [
+    (0, 'we start small'), (2.01, 'and then scale'), (4.01, 'Okay.'), (6.01, 'next one')]
+# A chorus: the same words are spoken again, so the second line has its own word times.
+assert parse((0, 2, new('give you up')), (2, 2.01, 'give you up'), (2.01, 4, 'give you up\n' + new('give you up')), (4, 4.01, 'give you up'),
+             (4.01, 6, 'give you up\n' + new('let you down'))) == [(0, 'give you up'), (2.01, 'give you up'), (4.01, 'let you down')]
+# Captions written by a person have no word times and are left exactly as they are.
+assert parse((0, 2, 'No way'), (2, 4, 'No way'), (4, 6, 'No way\nReally')) == [(0, 'No way'), (2, 'No way'), (4, 'No way Really')]
+`));
+
 test('range filtering keeps every cue that overlaps or touches the focus range', () => runPython(String.raw`
 import sys
 sys.path.insert(0, 'vendor/watch')

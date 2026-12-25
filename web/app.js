@@ -168,6 +168,15 @@ function timingsOf(r) {
   ].filter(Boolean);
   return `<details class="timings"><summary>Timing · ${esc(parts.join(' · '))}</summary>${details.length ? `<p>${esc(details.join(' · '))}</p>` : ''}</details>`;
 }
+// Versions before December 24, 2026 could drop the whole transcript while hiding file paths, if it contained a slash.
+// Such notes were written from the frames alone. OLD_PATHS is that faulty pattern. Newer runs record promptBytes.
+const OLD_PATHS = /`[^`]*(?:\/|\\)[^`]*`/g, SPEECH_LINE = /^\[\d+:\d\d(?::\d\d)?\] \S/m;
+function lostTranscript(r) {
+  const t = r.timings || {}, report = r.report || '';
+  if (PENDING.includes(r.status) || r.engine !== 'local' || !PROVIDERS.includes(r.analysis) || !r.content || t.promptBytes !== undefined) return false;
+  if (t.payloadBytes >= report.length) return false;
+  return SPEECH_LINE.test(report) && !SPEECH_LINE.test(report.replace(OLD_PATHS, ''));
+}
 // The steps of a run in progress. `phase` is the step being worked on, saved by the server.
 function stepList(r) {
   const steps = [['queued', 'Waiting'], ['evidence', r.engine === 'gemini' ? 'Gemini watches the video' : r.timings?.evidenceReused ? 'Transcript and frames (reused)' : 'Transcript and frames']];
@@ -633,6 +642,7 @@ function renderResult() {
     ${r.error ? `<div class="error-box">${esc(r.error)}</div>` : ''}
     ${r.damaged ? '<div class="error-box">Some saved text for this video is missing or damaged. The files have not been changed.</div>' : ''}
     ${resumeNote(r) ? `<div class="notice">${esc(resumeNote(r))}</div>` : ''}
+    ${lostTranscript(r) ? '<div class="notice warn">An earlier version of YT Watcher sent only the frames for this video, not what was said. These notes probably miss a lot. Press Rerun to write them again with the full transcript.</div>' : ''}
     ${timingsOf(r)}
     ${evidenceLine(r)}
     ${r.note ? `<div class="notice"><span>Saved to Obsidian: <strong>${esc(r.note.path)}</strong></span><button class="link" id="openNote">Open in Obsidian ↗</button></div>` : ''}

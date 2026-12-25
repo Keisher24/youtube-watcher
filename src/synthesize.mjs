@@ -4,7 +4,7 @@ import os from 'node:os';
 import {codexPolicy,providerEnv,providerError} from './provider-security.mjs';
 import {buildPrompt} from './domain.mjs';
 import {listFrames,frameFile,readManifest} from './evidence.mjs';
-import {questionPrompt,selectEvidence,speechOf,untrusted} from './ask.mjs';
+import {questionPrompt,readableReport,selectEvidence,speechOf,untrusted} from './ask.mjs';
 import {findExecutable,runChild,redact} from './runtime.mjs';
 export const PROVIDERS=[
   {id:'codex',name:'Codex',description:'Installed Codex CLI · sign in through Codex',vision:true},
@@ -32,7 +32,7 @@ For Playbook and Trading sections, illustrate the steps most relevant to my goal
 }
 export async function prepareSynthesis(job,{dataDir}){
   const all=await savedFrames(job,dataDir),frames=fitFrames(all);
-  return {frames,framesTotal:all.length,prompt:synthesisPrompt(job,job.report||'',frames,all.length)};
+  return {frames,framesTotal:all.length,prompt:synthesisPrompt(job,readableReport(job.report||''),frames,all.length)};
 }
 async function savedFrames(job,dataDir,wanted){
   const frames=[];

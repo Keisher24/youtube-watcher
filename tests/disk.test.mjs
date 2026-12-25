@@ -6,7 +6,6 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {createApp} from '../src/server.mjs';
 import {diagnosticsText} from '../src/diagnostics.mjs';
-import {withoutRepeats} from '../src/source-view.mjs';
 
 const id = n => `6f1c1d1e-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const exists = file => fs.access(file).then(() => true, () => false);
@@ -170,13 +169,6 @@ test('a cited time shows the words and frame saved around it, and says when ther
   for (const query of ['', 'at=x', 'at=-1', 'at=1&to=x']) assert.equal((await app.dispatch(`/api/runs/${id(1)}/source?${query}`)).status, 400, query);
   const {evidence} = (await app.dispatch(`/api/runs/${id(1)}`)).body;
   assert.deepEqual([evidence.lines, evidence.frames, evidence.from, evidence.to, evidence.source], [4, 2, '00:20', '05:05', null]);
-});
-
-test('scrolling captions show each word once, and repeated speech stays', () => {
-  const show = rows => withoutRepeats(rows.map(([start, end, text]) => ({start, end, text}))).map(line => line.text);
-  assert.deepEqual(show([[0, 2, 'we start with'], [2, 2.01, 'we start with'], [2.01, 5, 'we start with a small test'], [5, 5.01, 'a small test'], [5.01, 8, 'a small test and then scale']]),
-    ['we start with', 'a small test', 'and then scale']);
-  assert.deepEqual(show([[0, 2, 'No'], [2, 4, 'No way'], [30, 32, 'No way']]), ['No', 'No way', 'No way']);
 });
 
 test('the diagnostics report has no titles, links, goals, questions, paths or credentials', async t => {

@@ -140,6 +140,19 @@ video.run('again', '--start', '60', '--end', '90', sources=['a', 'focus'])
 assert video.calls == [], 'the same range written differently is the same range'
 `));
 
+test('captions saved before a change in how they are read are read again, without new frames', () => runWorld(String.raw`
+video = Video()
+_, _, _, path = video.run('a')
+record = video.saved()
+del record['transcript']['settings']['version']
+path.write_text(json.dumps(record), encoding='utf-8')
+code, _, facts, _ = video.run('b', sources=['a'])
+assert video.calls == [] and facts['reused']['frames'], 'the saved caption file is enough'
+video.run('t', sources=['a'], detail='transcript')
+assert video.calls == [], video.calls
+assert video.saved()['transcript']['settings']['version'] == evidence.CAPTIONS_VERSION
+`));
+
 test('a WhisperX transcript is reused for any range, until its settings change', () => runWorld(String.raw`
 video = Video(captions=False)
 _, first, _, _ = video.run('a')

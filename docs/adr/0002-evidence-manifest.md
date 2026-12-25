@@ -44,6 +44,9 @@ They have no manifest and are not rewritten. Their frames are read from the repo
 of each path inside the run's own evidence folder. Their downloads and captions are reused as before. Their frames and
 WhisperX transcripts are not, because the settings behind them were not recorded.
 
+`CAPTIONS_VERSION` is part of the caption settings. Raising it makes the app read saved caption files again, while frames and
+WhisperX transcripts stay reusable. Version 2 keeps each line of scrolling captions once.
+
 ## Considered and not chosen
 
 - **A shared cache folder.** It needs its own size limit, cleanup and reference counting. Reusing from the runs in the

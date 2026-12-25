@@ -115,3 +115,18 @@ test('runs keep their timings in history, including the evidence stage', async t
   assert.equal(run.timings.cliMs, 5);
   assert.deepEqual(run.timings.stages.ms, {download: 12, transcription: null}, 'a stage that did not run stays null');
 });
+
+test('old notes written without the transcript say so, and other notes do not', async () => {
+  const source = await fs.readFile(new URL('../web/app.js', import.meta.url), 'utf8');
+  const code = source.slice(source.indexOf('const OLD_PATHS'), source.indexOf('// The steps of a run in progress.'));
+  const lost = new Function('PENDING', 'PROVIDERS', `${code}; return lostTranscript;`)(['queued', 'running'], ['codex', 'claude']);
+  const report = speech => `- \`/private/frame_1.jpg\` (t=00:01)\n\n## Transcript\n\n\`\`\`\n${speech}\n\`\`\`\n`;
+  const slash = report('[00:01] open the and/or menu\n[00:02] and save'), plain = report('[00:01] open the menu\n[00:02] and save');
+  const run = (extra = {}) => ({status: 'completed', engine: 'local', analysis: 'codex', content: 'notes', report: slash, timings: {payloadBytes: 40}, ...extra});
+  assert.equal(lost(run()), true);
+  assert.equal(lost(run({timings: undefined})), true, 'runs from before timings existed');
+  assert.equal(lost(run({report: plain})), false, 'the old pattern only matched when the speech had a slash');
+  assert.equal(lost(run({timings: {promptBytes: 40, payloadBytes: 40}})), false, 'new runs send the transcript');
+  assert.equal(lost(run({timings: {payloadBytes: slash.length + 900}})), false, 'everything was sent');
+  for (const other of [{analysis: 'none'}, {engine: 'gemini'}, {status: 'running'}, {content: ''}, {report: undefined}]) assert.equal(lost(run(other)), false);
+});

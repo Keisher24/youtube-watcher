@@ -15,20 +15,52 @@ export const clock = seconds => {
 };
 export const secondsOf = time => String(time).split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
 
+/**
+ * Transcripts saved by earlier versions hold automatic captions as they scrolled, so each line appears about three times.
+ * Show every word once. Saved files are not changed, and a transcript that does not repeat like that is left alone:
+ * saved text no longer says which words were new, so real repetition can only be told apart by how much there is.
+ */
+export function withoutRepeats(lines) {
+  const kept = [];
+  let tail = [], words = 0, repeated = 0;
+  for (const line of lines) {
+    const spoken = line.text.split(/\s+/).filter(Boolean);
+    let same = Math.min(tail.length, spoken.length);
+    while (same && !spoken.slice(0, same).every((word, i) => word === tail[tail.length - same + i])) same--;
+    if (same < spoken.length) kept.push({...line, text: spoken.slice(same).join(' ')});
+    else if (kept.length && line.end !== undefined) kept.push({...kept.pop(), end: line.end});
+    words += spoken.length; repeated += same;
+    tail = [...tail, ...spoken.slice(same)].slice(-60);
+  }
+  return repeated > words / 2 ? kept : lines;
+}
+const LINE = /^\[(\d{1,4}:[0-5]\d)\] (.+)$/;
+/** An evidence report whose transcript shows every word once. Everything else in it stays as it was. */
+export function readableReport(report) {
+  const lines = String(report).split('\n'), from = lines.indexOf('## Transcript') + 1;
+  if (!from) return report;
+  const after = lines.findIndex((line, i) => i >= from && line.startsWith('## ')), to = after < 0 ? lines.length : after;
+  const speech = lines.slice(from, to).map((line, i) => ({match: line.match(LINE), i: from + i})).filter(item => item.match).map(({match, i}) => ({i, time: match[1], text: match[2]}));
+  const kept = withoutRepeats(speech);
+  if (kept === speech) return report;
+  const text = new Map(kept.map(line => [line.i, `[${line.time}] ${line.text}`])), spoken = new Set(speech.map(line => line.i));
+  return lines.flatMap((line, i) => spoken.has(i) ? text.has(i) ? [text.get(i)] : [] : [line]).join('\n');
+}
+
 /** Speech as [{start, end, text}] within the run's time range, from its evidence record or an older report. */
 export function speechOf(manifest, report) {
   const saved = manifest?.transcript?.segments;
   if (Array.isArray(saved)) {
     const from = manifest.range?.focused ? manifest.range.startSeconds || 0 : 0;
     const to = manifest.range?.focused ? manifest.range.endSeconds || Infinity : Infinity;
-    return saved.filter(s => Number.isFinite(s?.start) && Number.isFinite(s.end) && typeof s.text === 'string' && s.end >= from && s.start <= to);
+    return withoutRepeats(saved).filter(s => Number.isFinite(s?.start) && Number.isFinite(s.end) && typeof s.text === 'string' && s.end >= from && s.start <= to);
   }
   const lines = String(report || '').split('\n'), found = [];
   for (const line of lines.slice(lines.indexOf('## Transcript') + 1)) {
-    const match = line.match(/^\[(\d{1,4}:[0-5]\d)\] (.+)$/);
+    const match = line.match(LINE);
     if (match) found.push({start: secondsOf(match[1]), text: match[2]});
   }
-  return found.map((s, i) => ({...s, end: Math.max(s.start, found[i + 1]?.start ?? s.start + 5)}));
+  return withoutRepeats(found.map((s, i) => ({...s, end: Math.max(s.start, found[i + 1]?.start ?? s.start + 5)})));
 }
 
 const STOP = new Set(('a about all also am an and any are as at be because been but by can could did do does for from get had has have he her his how i if in ' +
